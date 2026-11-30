@@ -321,24 +321,29 @@ def _hull_tris(v):
     return np.asarray(tris, np.int64).reshape(-1, 3)
 
 
-def run(verts, tris, walk, agent):
-    """Recast's polygon mesh for one agent (radius, step, height):
-    (polygons as UE-space corner lists, counter-clockwise from above)."""
+def write_input(path, verts, tris, walk, agent):
+    """recastgen's input file for one agent (radius, step, height)."""
     radius, step, height = agent
     prm = [CELL, CELL_HEIGHT, MAX_SLOPE_DEG, height, step + CLIMB_PAD, radius * ERODE_SCALE, MAX_ERROR_CELLS,
            MAX_EDGE, MIN_REGION_CELLS, MERGE_REGION_CELLS, DETAIL_DIST, DETAIL_ERROR,
            1.0 if DECOR_MODE else 0.0, DECOR_PROUD, DECOR_CLEAR.get(float(radius), 0.0)]
     rv = to_recast(verts).astype(np.float32)
+    with open(path, 'wb') as fh:
+        fh.write(struct.pack('<ii', len(rv), len(tris)))
+        fh.write(struct.pack('<%df' % len(prm), *prm))
+        fh.write(struct.pack('<i', VERTS_PER_POLY))
+        fh.write(rv.tobytes())
+        fh.write(tris.astype('<i4').tobytes())
+        fh.write(walk.astype(np.uint8).tobytes())
+
+
+def run(verts, tris, walk, agent):
+    """Recast's polygon mesh for one agent (radius, step, height):
+    (polygons as UE-space corner lists, counter-clockwise from above)."""
     exe = binary()
     with tempfile.TemporaryDirectory(dir=WORK_DIR) as d:
         src, dst = os.path.join(d, 'in.bin'), os.path.join(d, 'out.bin')
-        with open(src, 'wb') as fh:
-            fh.write(struct.pack('<ii', len(rv), len(tris)))
-            fh.write(struct.pack('<%df' % len(prm), *prm))
-            fh.write(struct.pack('<i', VERTS_PER_POLY))
-            fh.write(rv.tobytes())
-            fh.write(tris.astype('<i4').tobytes())
-            fh.write(walk.astype(np.uint8).tobytes())
+        write_input(src, verts, tris, walk, agent)
         done = subprocess.run([exe, src, dst], capture_output=True, text=True)
         if done.returncode:
             raise RuntimeError('recastgen failed: %s'

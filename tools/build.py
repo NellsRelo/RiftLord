@@ -14,6 +14,7 @@ UIs and Rust targets to BUILD_CACHE.
 """
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -127,32 +128,61 @@ TOOLS_OUT = os.path.join(WORK, 'native-tools')
 PXCOOK_SOURCE = os.path.join('native', 'pxcook', 'pxcook.cpp')
 
 
+#: A recastgen-upstream.exe built before the Windows server build, for a build under Wine,
+#: which has no compiler (build_windows_server cross-compiles it with llvm-mingw).
+RECASTGEN_PREBUILT_ENV = 'RIFTLORD_RECASTGEN_PREBUILT'
+
+
 def native_tools():
-    """Tools the app runs, compiled for this platform at build time (Linux):
-    recastgen-upstream (walkable-graph regeneration, recastnavigation, zlib licence).
-    Returns their paths and licences; one that cannot be built is reported, not carried."""
-    if os.name == 'nt':
-        print('recastgen: not built for Windows yet')
-        return []
+    """Tools the app runs, compiled for this platform at build time: recastgen-upstream
+    (walkable-graph regeneration, recastnavigation, zlib licence; recastgen-upstream.exe on
+    Windows, linked statically). Returns their paths and licences. One that cannot be built is
+    reported and not carried, except on GitHub Actions, where the release build fails."""
     sys.path.insert(0, ROOT)
     out = []
     os.makedirs(TOOLS_OUT, exist_ok=True)
-    recast = os.path.join(ROOT, 'native', 'recastgen', 'build.py')
-    got = subprocess.run([sys.executable, recast, '--upstream', '--out', TOOLS_OUT],
-                         capture_output=True, text=True)
-    binary = os.path.join(TOOLS_OUT, 'recastgen-upstream')
-    if got.returncode == 0 and os.path.isfile(binary):
-        out += [binary] + [p for p in [os.path.join(TOOLS_OUT, 'LICENSE-recastnavigation.txt')]
-                           if os.path.isfile(p)]
+    licence = os.path.join(TOOLS_OUT, 'LICENSE-recastnavigation.txt')
+    binary = os.path.join(TOOLS_OUT, 'recastgen-upstream' + ('.exe' if os.name == 'nt' else ''))
+    prebuilt = os.environ.get(RECASTGEN_PREBUILT_ENV)
+    if prebuilt and os.path.isfile(prebuilt):
+        shutil.copy2(prebuilt, binary)
+        held = os.path.join(os.path.dirname(prebuilt), os.path.basename(licence))
+        if os.path.isfile(held):
+            shutil.copy2(held, licence)
+        why = ''
     else:
-        print('recastgen-upstream: not built (%s); not carried: walkable-graph regeneration '
-              'unavailable' % (got.stdout + got.stderr).strip()[-300:])
+        recast = os.path.join(ROOT, 'native', 'recastgen', 'build.py')
+        got = subprocess.run([sys.executable, recast, '--upstream', '--out', TOOLS_OUT],
+                             capture_output=True, text=True)
+        why = (got.stdout + got.stderr).strip()[-300:] if got.returncode else ''
+    on_ci = os.environ.get('GITHUB_ACTIONS') == 'true'
+    if not why and os.path.isfile(binary):
+        out += [binary] + [p for p in [licence] if os.path.isfile(p)]
+        # the same walkable graphs as the Linux build, or this platform's enemies path differently
+        parity = subprocess.run([sys.executable, os.path.join(ROOT, 'tests', 'offline',
+                                                              'test_recastgen_parity.py'),
+                                 '--binary', binary], capture_output=True, text=True)
+        print(parity.stdout.strip())
+        if parity.returncode:
+            message = 'recastgen-upstream: its walkable graphs differ from the Linux build\'s'
+            if on_ci:
+                raise SystemExit(message)
+            print('WARNING ' + message)
+    else:
+        message = ('recastgen-upstream: not built (%s); not carried: walkable-graph regeneration '
+                   'unavailable' % (why or 'no binary'))
+        if on_ci:
+            raise SystemExit(message)
+        print(message)
     return out
 
 
 #: The notices file, written beside the binaries (and copied to docs/) from what the build
 #: bundled (tools/notices.py); the build fails on a component without an allowed licence.
 NOTICES = 'THIRD-PARTY-NOTICES.txt'
+#: The Windows window's Rust components (notices.rust_components, JSON), listed on Linux for
+#: the server build under Wine, which has no cargo or rustc.
+RUST_NOTICES_ENV = 'RIFTLORD_NOTICES_RUST'
 
 
 def third_party_notices(carried):
@@ -164,8 +194,13 @@ def third_party_notices(carried):
     argv = [os.path.join(WORK, SERVER), out, '--zip', os.path.join(WORK, 'baker-packages')]
     argv += sum((['--web', os.path.join(web, 'dist')] for web in UIS.values()), [])
     argv += sum((['--native', p] for p in carried if not p.endswith('.txt')), [])
-    if os.name != 'nt':                       # the window's crates (no cargo under Wine)
-        argv += ['--cargo', os.path.join(APP, 'Cargo.toml'), '--target', 'x86_64-unknown-linux-gnu']
+    if os.environ.get(RUST_NOTICES_ENV):      # under Wine: listed on Linux (window_notices)
+        argv += ['--rust', os.environ[RUST_NOTICES_ENV]]
+    elif shutil.which('cargo') and shutil.which('rustc'):
+        argv += ['--cargo', os.path.join(APP, 'Cargo.toml')]
+    else:
+        raise SystemExit("third-party notices: cargo and rustc are needed to list the window's "
+                         'Rust components')
     if notices.main(argv) != 0:
         raise SystemExit('third-party notices: a bundled component has no allowed licence '
                          '(see the NOTICE PROBLEM lines above; %s.json)' % out)
@@ -328,7 +363,10 @@ def build_server(onefile=True):
            '--paths', os.path.dirname(BPKIT),
            # a console program: its output is the app window's log, and the window
            # starts it with no console of its own
-           '--console']
+           '--console',
+           # UTF-8 mode: text files and the log pipe are UTF-8 on Windows as on Linux
+           # (Windows' default is the ANSI code page, cp1252 on Western systems)
+           '--python-option', 'X utf8']
     for ui, web in UIS.items():
         built = os.path.join(web, 'dist')
         if not os.path.isfile(os.path.join(built, 'index.html')):
@@ -569,13 +607,51 @@ def build_windows_server(onefile=True):
         if not win_python_ready():
             raise SystemExit('the Windows Python in %s cannot import PyInstaller' % WINE_PREFIX)
     win_packages()
+    env = {RUST_NOTICES_ENV: winpath(window_notices())}
+    recast = cross_recastgen()
+    if recast:
+        env[RECASTGEN_PREBUILT_ENV] = winpath(recast)
     wine(WIN_PYTHON, os.path.join(HERE, 'build.py'), '--skip-ui', '--server-only',
          '--dist', winpath(DIST), '--work', winpath(os.path.join(OUTPUT, 'build-windows')),
-         *([] if onefile else ['--onedir']))
+         *([] if onefile else ['--onedir']), env=env)
     server = os.path.join(DIST, SERVER + '.exe')
     if not os.path.exists(server):
         raise SystemExit('the Windows server build did not produce %s' % server)
     return server
+
+
+def window_notices():
+    """The Windows window's Rust components (the window's and the launcher's crates, the
+    Rust standard library, llvm-mingw's runtimes) as JSON for the notices made under Wine;
+    returns its path. Fetches the crates for the Windows target first."""
+    sys.path.insert(0, HERE)
+    import notices
+    manifests = [os.path.join(APP, 'Cargo.toml'), os.path.join(LAUNCHER, 'Cargo.toml')]
+    for manifest in manifests:
+        run(['cargo', 'fetch', '--manifest-path', manifest])
+    if WIN_TARGET not in subprocess.check_output(['rustup', 'target', 'list', '--installed'],
+                                                 text=True).split():
+        run(['rustup', 'target', 'add', WIN_TARGET])
+    out = os.path.join(OUTPUT, 'notices-rust-windows.json')
+    with open(out, 'w', encoding='utf-8') as fh:
+        json.dump(notices.rust_components(manifests, WIN_TARGET), fh)
+    return out
+
+
+def cross_recastgen():
+    """recastgen-upstream.exe cross-compiled with llvm-mingw for a build under Wine, or None
+    (reported) when it cannot be built."""
+    out = os.path.join(CROSS, 'recastgen-windows')
+    clang = os.path.join(llvm_mingw(), 'x86_64-w64-mingw32-clang++')
+    got = subprocess.run([sys.executable, os.path.join(ROOT, 'native', 'recastgen', 'build.py'),
+                          '--upstream', '--windows', '--cxx', clang, '--out', out],
+                         capture_output=True, text=True)
+    exe = os.path.join(out, 'recastgen-upstream.exe')
+    if got.returncode or not os.path.isfile(exe):
+        print('recastgen-upstream.exe: not cross-built (%s)'
+              % (got.stdout + got.stderr).strip()[-300:])
+        return None
+    return exe
 
 
 def llvm_mingw():

@@ -191,7 +191,7 @@ def game_running():
         import subprocess
         try:
             got = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq %s' % GAME_EXE, '/NH'],
-                                 capture_output=True, text=True, timeout=10,
+                                 capture_output=True, text=True, errors='replace', timeout=10,
                                  creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         except (OSError, subprocess.SubprocessError):
             return False

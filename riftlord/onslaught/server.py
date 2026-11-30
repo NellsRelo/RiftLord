@@ -13,9 +13,9 @@ import sys
 import threading
 import time
 import urllib.parse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 
-from riftlord.core import gamepath
+from riftlord.core import gamepath, loopback
 from riftlord.onslaught import gamedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -365,7 +365,7 @@ def serve(port=None):
     last = None
     for candidate in tries:
         try:
-            httpd = ThreadingHTTPServer(('127.0.0.1', candidate), Handler)
+            httpd = loopback.Server(('127.0.0.1', candidate), Handler)
         except OSError as exc:
             last = exc
             continue

@@ -15,7 +15,9 @@ import sys
 import threading
 import time
 import urllib.parse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
+
+from riftlord.core import loopback  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -384,7 +386,7 @@ def listen(handler, preferred):
     last = None
     for port in [preferred + n for n in range(4)] + [0]:
         try:
-            httpd = ThreadingHTTPServer(('127.0.0.1', port), handler)
+            httpd = loopback.Server(('127.0.0.1', port), handler)
         except OSError as exc:
             last = exc
             continue

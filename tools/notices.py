@@ -1,6 +1,7 @@
 """The app's third-party notices, from what a build actually bundled, and the licence gate.
 
     python3 tools/notices.py WORK OUT.txt [--web DIST ...] [--native FILE ...] [--zip PKGDIR ...]
+        [--cargo TOML ... [--target TRIPLE] | --rust JSON]
 
 Run by tools/build.py after PyInstaller (with the build venv's Python, whose distributions
 were frozen). Components:
@@ -14,6 +15,13 @@ were frozen). Components:
 * Native: DECLARED, by file name (the libraries and tools build.py carries, the bootloader).
   PyInstaller's files in the analysis (its loader modules and run-time hooks) count as the
   bootloader; the pyinstaller package itself is not listed.
+* Runtime: the compiler runtimes in each native file, read from its bytes (linked_runtimes:
+  MSVC's, MinGW-w64's, LLVM's, GCC's), and those of the window's Rust target
+  (TARGET_RUNTIMES: llvm-mingw's and WebView2's loader on Windows).
+* Rust: the crates each --cargo manifest links for --target (cargo metadata, offline) and
+  the Rust standard library (the toolchain's COPYRIGHT-library.html, the crates the
+  target's standard library holds). Under Wine, with no cargo, --rust reads them as
+  build.py listed them on Linux (rust_components).
 Every component's licence must be on ALLOWED (an SPDX-style expression: AND needs every
 part allowed, OR any). One with no licence found, or one off the list, fails the run
 (exit 1) and is named. Writes OUT (the notices) and OUT.json (the list, for the gate).
@@ -42,7 +50,12 @@ ALLOWED = {'MIT', 'MIT-CMU', 'MIT-open-group', 'X11', 'BSD-2-Clause', 'BSD-3-Cla
            'GPL-2.0-or-later WITH Bootloader-exception',
            'GPL-3.0-or-later WITH GCC-exception-3.1', 'Unicode-3.0', 'Unlicense',
            # the Visual C++ runtime and Universal CRT, redistributable with any Windows app
-           'LicenseRef-Microsoft-Redistributable'}
+           'LicenseRef-Microsoft-Redistributable',
+           # LLVM's runtimes (libc++, libunwind, compiler-rt) linked by llvm-mingw
+           'Apache-2.0 WITH LLVM-exception',
+           # the MinGW-w64 runtime: permissive notices (tools/licenses/MinGW-w64-runtime.txt);
+           # its LGPL part covers headers taken from Wine, not code linked in
+           'LicenseRef-MinGW-w64-runtime'}
 #: Classifier and free-text licence names, as SPDX ids.
 ALIASES = {'MIT License': 'MIT', 'BSD License': 'BSD-3-Clause', 'BSD': 'BSD-3-Clause',
            'Apache Software License': 'Apache-2.0', 'Apache 2.0': 'Apache-2.0',
@@ -116,12 +129,40 @@ DECLARED = [
     ('ispc_texcomp.dll', 'ISPC Texture Compressor (GameTechDev)', 'MIT', 'LICENSE-ispc_texcomp.txt'),
     ('recastgen-upstream', 'recastnavigation (recastgen-upstream)', 'Zlib',
      'LICENSE-recastnavigation.txt'),
+    ('recastgen-upstream.exe', 'recastnavigation (recastgen-upstream)', 'Zlib',
+     'LICENSE-recastnavigation.txt'),
     ('<bootloader>', 'PyInstaller bootloader', 'GPL-2.0-or-later WITH Bootloader-exception AND Apache-2.0',
      'pyinstaller:COPYING.txt'),
 ]
-#: Where each kind of component is used in the app.
+#: Compiler runtimes a toolchain links into what it builds: (component, licence, licence
+#: files). LLVM's are libc++, libc++abi, libunwind and compiler-rt; GCC's libstdc++ and
+#: libgcc; WebView2's is the loader from Microsoft's WebView2 SDK. Which ones a build
+#: carries comes from TARGET_RUNTIMES (the window) and the native files (linked_runtimes).
+RUNTIMES = {
+    'llvm': ('LLVM runtime libraries',
+             'Apache-2.0 WITH LLVM-exception', (os.path.join(TEXTS, 'LLVM-LICENSE.txt'),)),
+    'mingw': ('MinGW-w64 runtime', 'LicenseRef-MinGW-w64-runtime',
+              (os.path.join(TEXTS, 'MinGW-w64-runtime.txt'),)),
+    'msvc': ('Microsoft Visual C++ runtime (linked in)', 'LicenseRef-Microsoft-Redistributable',
+             (os.path.join(TEXTS, 'Microsoft-Static-Runtime.txt'),)),
+    'gcc': ('GCC runtime (linked in)', 'GPL-3.0-or-later WITH GCC-exception-3.1',
+            (os.path.join(TEXTS, 'GCC-exception-3.1.txt'), os.path.join(TEXTS, 'GPL-3.0.txt'))),
+    'webview2': ('Microsoft Edge WebView2 loader', 'BSD-3-Clause',
+                 (os.path.join(TEXTS, 'webview2', 'LICENSE.txt'),
+                  os.path.join(TEXTS, 'webview2', 'NOTICE.txt'))),
+}
+#: The runtimes in the window for each Rust target, beyond its crates and the Rust standard
+#: library. gnullvm (the build under Wine): llvm-mingw's runtimes, with libunwind.dll and
+#: WebView2Loader.dll carried by the launcher. msvc (Windows): WebView2's static loader.
+TARGET_RUNTIMES = {
+    'x86_64-unknown-linux-gnu': (),
+    'x86_64-pc-windows-gnullvm': ('llvm', 'mingw', 'webview2'),
+    'x86_64-pc-windows-msvc': ('msvc', 'webview2'),
+}
+#: Where each kind of component is used in the app (a runtime names its own).
 USED = {'Rust': 'window', 'Python': 'server', 'Python (baker)': 'baker',
-        'System library': 'server', 'Native': 'server', 'JavaScript': 'web'}
+        'System library': 'server', 'Native': 'server', 'JavaScript': 'web',
+        'Runtime': 'server'}
 #: Our own code: listed, not licence-checked.
 OWN = ('riftlord', 'bpkit')
 #: Bundled data with no licence of its own whose shipping is being decided: {archive
@@ -270,6 +311,8 @@ def collect(work, zips=()):
             elif dec:
                 add('native:' + dec[1], kind='Native', name=dec[1], version='', license=dec[2],
                     texts=[], licence_file=os.path.join(os.path.dirname(src), dec[3]))
+                for key in linked_runtimes(src):
+                    add_runtime(comps, key, 'server')
             elif _ours(src) or name.replace('\\', '/').startswith('native/LICENSE-'):
                 own.add('data' if kind == 'DATA' else top)
             else:
@@ -327,6 +370,108 @@ def cargo_crates(manifest, target):
         out.append(dict(kind='Rust', name=p['name'], version=p['version'],
                         license=p.get('license'), texts=texts, files=1,
                         source='https://crates.io/crates/%s/%s' % (p['name'], p['version'])))
+    return out
+
+
+def host_target():
+    """The Rust target rustc builds for by default (`rustc -vV`'s host line)."""
+    import subprocess
+    got = subprocess.check_output(['rustc', '-vV'], text=True)
+    return next(ln.split(':', 1)[1].strip() for ln in got.splitlines() if ln.startswith('host:'))
+
+
+#: Crates of the standard library's sysroot that are not linked into a program.
+STD_UNLINKED = {'test', 'getopts', 'proc-macro', 'profiler-builtins', 'rustc-literal-escaper',
+                'panic-abort', 'sysroot'}
+
+
+def _html_text(fragment):
+    """An HTML fragment as plain text, one paragraph per block element."""
+    import html
+    fragment = re.sub(r'<br\s*/?>|</(p|h\d|li|pre|summary|ul)>', '\n', fragment)
+    text = html.unescape(re.sub(r'<[^>]+>', '', fragment))
+    text = '\n'.join(ln.strip() for ln in text.splitlines())
+    return re.sub(r'\n\s*\n+', '\n\n', text).strip()
+
+
+def rust_std(target):
+    """The Rust standard library as a component: the toolchain's COPYRIGHT-library.html
+    (installed with rustc), its general part and the licence files of the crates in
+    `target`'s standard library."""
+    import html
+    import subprocess
+    sysroot = subprocess.check_output(['rustc', '--print', 'sysroot'], text=True).strip()
+    version = subprocess.check_output(['rustc', '--version'], text=True).split()[1]
+    page = _read(os.path.join(sysroot, 'share', 'doc', 'rust', 'COPYRIGHT-library.html'))
+    if page is None:
+        raise SystemExit('no share/doc/rust/COPYRIGHT-library.html in %s' % sysroot)
+    libdir = os.path.join(sysroot, 'lib', 'rustlib', target, 'lib')
+    linked = {re.sub(r'^lib|-[0-9a-f]+\.rlib$', '', f).replace('_', '-')
+              for f in os.listdir(libdir) if f.endswith('.rlib')} - STD_UNLINKED
+    head, _, rest = page.partition('<h2 id="out-of-tree-dependencies">')
+    head = head[head.find('<h2 id="short-version">'):]
+    texts = [('COPYRIGHT-library.html', _html_text(head))]
+    for block in rest.split('<h3>📦 ')[1:]:
+        title = html.unescape(block.split('</h3>')[0].strip())
+        if re.match(r'(.+?)-\d', title).group(1).replace('_', '-') not in linked:
+            continue
+        for label, body in re.findall(r'<summary><code>(.*?)</code></summary>\s*<pre>(.*?)</pre>',
+                                      block, re.S):
+            texts.append(('%s %s' % (title, html.unescape(label)), html.unescape(body).strip()))
+    unicode = _read(os.path.join(sysroot, 'share', 'doc', 'rust', 'licenses', 'Unicode-3.0.txt'))
+    if unicode:                                # core's Unicode tables
+        texts.append(('Unicode-3.0.txt', unicode))
+    return dict(kind='Rust', name='Rust standard library', version=version,
+                license='(MIT OR Apache-2.0) AND Unicode-3.0', texts=texts, files=1)
+
+
+def runtime(key, where):
+    """A RUNTIMES component used in `where` (window or server), its texts read."""
+    name, licence, files = RUNTIMES[key]
+    return dict(kind='Runtime', name=name, version='', license=licence, files=1, where=[where],
+                texts=[(os.path.basename(f), t) for f, t in ((f, _read(f)) for f in files) if t])
+
+
+def add_runtime(comps, key, where):
+    c = comps.setdefault('rt:' + key, runtime(key, where))
+    if where not in c['where']:
+        c['where'].append(where)
+
+
+def linked_runtimes(path):
+    """The RUNTIMES keys a native file carries, read from its bytes: on Windows MSVC's
+    (its linker writes a Rich header, LLVM's does not), MinGW-w64's (its startup code's
+    error message) and LLVM's (libc++'s std::__1 names, libunwind's and libc++abi's
+    messages); on Linux GCC's, when it has libstdc++ code and does not load libstdc++.so."""
+    import struct
+    with open(path, 'rb') as fh:
+        data = fh.read()
+    out = []
+    if data[:2] == b'MZ':
+        if b'Rich' in data[0x80:struct.unpack_from('<I', data, 0x3c)[0]]:
+            out.append('msvc')
+        if b'Mingw-w64 runtime failure' in data:
+            out.append('mingw')
+        if any(s in data for s in (b'NSt3__1', b'libunwind: ', b'libc++abi')):
+            out.append('llvm')
+    elif data[:4] == b'\x7fELF' and b'__gnu_cxx' in data and b'libstdc++.so' not in data:
+        out.append('gcc')
+    return out
+
+
+def rust_components(manifests, target):
+    """The window's components for Rust `target`, texts read, by key: the crates each
+    manifest links, the Rust standard library and the target's RUNTIMES. JSON-ready:
+    build.py writes them for the build under Wine, which has no cargo or rustc (--rust)."""
+    if target not in TARGET_RUNTIMES:
+        raise SystemExit('tools/notices.py: no TARGET_RUNTIMES entry for %s' % target)
+    out = {}
+    for manifest in manifests:
+        for c in cargo_crates(manifest, target):
+            out.setdefault('rust:%s %s' % (c['name'], c['version']), c)
+    out['rust:std'] = rust_std(target)
+    for key in TARGET_RUNTIMES[target]:
+        out['rt:' + key] = runtime(key, 'window')
     return out
 
 
@@ -587,9 +732,9 @@ def write_notices(path, rows):
         'Part 3 gives each licence text once. Where a component\'s own licence file holds a\n'
         'standard text (Apache-2.0, MIT, ...), the file is given with a pointer in its place.\n')
     w.append('%s\nPART 1. COMPONENTS\n%s\n' % (RULE, RULE))
-    w.append('%-40s %-14s %-8s %s' % ('Component', 'Version', 'Used in', 'Licence'))
+    w.append('%-40s %-14s %-14s %s' % ('Component', 'Version', 'Used in', 'Licence'))
     for c in rows:
-        w.append('%-40s %-14s %-8s %s' % (c['name'], c['version'] or '-', USED[c['kind']],
+        w.append('%-40s %-14s %-14s %s' % (c['name'], c['version'] or '-', c['used'],
                                           c['license']))
     w.append('\n%s\nPART 2. COPYRIGHT AND NOTICES\n%s' % (RULE, RULE))
     for c, p in zip(rows, per):
@@ -617,8 +762,11 @@ def main(argv=None):
     ap.add_argument('--web', action='append', default=[], help="a UI's dist folder")
     ap.add_argument('--zip', action='append', default=[], help='a staged package folder')
     ap.add_argument('--native', action='append', default=[], help='a carried native file')
-    ap.add_argument('--cargo', help="the window's Cargo.toml: its linked crates")
-    ap.add_argument('--target', default='x86_64-unknown-linux-gnu', help='its Rust target')
+    ap.add_argument('--cargo', action='append', default=[],
+                    help="a Cargo.toml of the window: its linked crates")
+    ap.add_argument('--target', help="the window's Rust target (default: rustc's host)")
+    ap.add_argument('--rust', help="the window's components as rust_components wrote them "
+                                   '(JSON), for a build without cargo')
     args = ap.parse_args(argv)
     comps, own, unknown, waived = collect(args.work, args.zip)
     boot = DECLARED[-1]
@@ -631,9 +779,19 @@ def main(argv=None):
             comps.setdefault('native:' + dec[1], dict(
                 kind='Native', name=dec[1], version='', license=dec[2], texts=[],
                 licence_file=os.path.join(os.path.dirname(path), dec[3]), files=1))
-    if args.cargo:
-        for c in cargo_crates(args.cargo, args.target):
-            comps['rust:' + c['name'] + ' ' + c['version']] = c
+        for key in linked_runtimes(path):
+            add_runtime(comps, key, 'server')
+    rust = {}
+    if args.rust:
+        with open(args.rust, encoding='utf-8') as fh:
+            rust = json.load(fh)
+    elif args.cargo:
+        rust = rust_components(args.cargo, args.target or host_target())
+    for key, c in rust.items():
+        if key in comps:                       # a runtime in the server and the window
+            comps[key]['where'] += [w for w in c['where'] if w not in comps[key]['where']]
+        else:
+            comps[key] = c
     for dist in args.web:
         try:
             with open(os.path.join(dist, 'licenses.json'), encoding='utf-8') as fh:
@@ -664,7 +822,8 @@ def main(argv=None):
             c['texts'] = [('LICENSE.txt', text)] if text else []
     rows = sorted(comps.values(), key=lambda c: (c['kind'], c['name'].lower()))
     for c in rows:
-        c['used'] = USED[c['kind']] + (' (%s)' % ', '.join(c['uis']) if c.get('uis') else '')
+        c['used'] = (', '.join(c['where']) if c.get('where') else USED[c['kind']]) + (
+            ' (%s)' % ', '.join(c['uis']) if c.get('uis') else '')
     per = write_notices(args.out, rows)
     summary = {'ok': not problems, 'problems': problems, 'own': own,
                'waived': [{'file': n, 'why': w} for n, w in waived],

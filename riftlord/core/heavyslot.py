@@ -7,7 +7,8 @@ separate light lane for short single-core jobs: LIGHT_SLOTS at once.
     with heavyslot.slot('probe X', light=True):
         ...                                   # a light slot (FOLDER/light-<n>.lock)
 
-Each slot is a lock file (FOLDER/slot-<n>.lock) held with flock while the block runs, so a
+Each slot is a lock file (FOLDER/slot-<n>.lock) held with riftlord.core.filelock (flock; msvcrt
+byte locks on Windows) while the block runs, so a
 job that dies frees its slot at once. Slot 0 is reserved for install gates (`gate.py
 --install`, `release_check.py --install`): they never queue behind a partial run. The
 others wait in arrival order: each writes a ticket (QUEUE/<time>-<pid>-<thread>) and may take
@@ -15,8 +16,8 @@ the shared slot only while its ticket is the oldest of a live process, so a job 
 the slot and asks again at once goes to the back. Taken by tools/gate.py, tools/release_check.py, the
 light bakes (riftlord.build.lighting.lightbake, besides its GPU lock) and minimapscore
 rounds. A job holding a slot sets ENV for its children, which then run inside it instead
-of waiting for a second slot (a gate's release check, comparisons and bakes). Off Linux and
-macOS (no flock) it does nothing. docs/HEAVY-JOBS.md.
+of waiting for a second slot (a gate's release check, comparisons and bakes).
+docs/HEAVY-JOBS.md.
 """
 
 import contextlib
@@ -72,13 +73,12 @@ def _first(queue, ticket):
     return False
 
 
-def _take(fcntl, slots, name, prefix='slot'):
+def _take(slots, name, prefix='slot'):
     """The open, locked lock file of the first free slot in `slots`, or None."""
+    from riftlord.core import filelock
     for n in slots:
         fh = open(os.path.join(FOLDER, '%s-%d.lock' % (prefix, n)), 'a+')
-        try:
-            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+        if not filelock.try_lock(fh):
             fh.close()
             continue
         fh.seek(0)
@@ -109,8 +109,7 @@ def _tell(event, lane, name, held, seconds=0.0):
 
 @contextlib.contextmanager
 def slot(name, reserved=False, on_wait=None, light=False):
-    """Hold a slot for the block, waiting while they are taken; without flock, just run
-    the block.
+    """Hold a slot for the block, waiting while they are taken.
 
     Heavy (the default): one of SLOTS. Slot 0 is RESERVED for install gates
     (`reserved=True`), which may take any slot at once; every other job takes only the
@@ -125,10 +124,7 @@ def slot(name, reserved=False, on_wait=None, light=False):
 
     `on_wait(holders of the slots it may take)` is called once, when the job first has to
     wait, in place of the line printed to stderr; WAIT_LISTENERS hear every lane."""
-    try:
-        import fcntl
-    except ImportError:
-        fcntl = None
+    from riftlord.core import filelock
     if light:
         held_env, queue_name, prefix = LIGHT_ENV, LIGHT_QUEUE_NAME, 'light'
         slots, lane = range(LIGHT_SLOTS), 'light'
@@ -139,7 +135,7 @@ def slot(name, reserved=False, on_wait=None, light=False):
         slots, lane = range(0 if reserved else RESERVED, SLOTS), 'heavy'
         inside = os.environ.get(ENV)
         who = holders if reserved else shared_holders
-    if fcntl is None or inside:
+    if inside:
         yield
         return
     queue = os.path.join(FOLDER, queue_name)
@@ -154,7 +150,7 @@ def slot(name, reserved=False, on_wait=None, light=False):
         while True:
             fh = None
             if ticket is None or _first(queue, ticket):
-                fh = _take(fcntl, slots, name, prefix)
+                fh = _take(slots, name, prefix)
             if fh is not None:
                 if ticket is not None:
                     os.remove(os.path.join(queue, ticket))
@@ -168,7 +164,8 @@ def slot(name, reserved=False, on_wait=None, light=False):
                     os.environ.pop(held_env, None)
                     fh.seek(0)
                     fh.truncate()
-                    fh.close()                # closing drops the lock
+                    filelock.unlock(fh)
+                    fh.close()
                 return
             if not said:
                 held = who()

@@ -46,13 +46,9 @@ def _lock(level):
     from riftlord.terrainkit import sources
     folder = os.path.join(sources.cache_dir(), 'locks')
     os.makedirs(folder, exist_ok=True)
+    from riftlord.core import filelock
     fh = open(os.path.join(folder, level + '.lock'), 'a+')
-    try:
-        import fcntl
-        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except ImportError:
-        pass
-    except OSError:
+    if not filelock.try_lock(fh):
         fh.close()
         return None
     return fh
@@ -91,6 +87,8 @@ def cmd_build(a):
         rep = build.build(level, a.out, jobs=a.jobs, events=library.json_events if a.events else None,
                           found=found)
     finally:
+        from riftlord.core import filelock
+        filelock.unlock(held)
         held.close()
     problems = rep.get('problems') or []
     return {'ok': not problems, 'pack_id': rep.get('pack_id'), 'library': rep.get('library'),

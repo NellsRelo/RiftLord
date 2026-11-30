@@ -454,6 +454,8 @@ def start(force=False):
                 _Progress().fail('engine', str(exc))
                 started.set()
                 return
+            from riftlord.core import winjob
+            winjob.contain(proc, MEMORY_LIMIT)        # Windows: _limits' ceiling and death
             _RUN['proc'] = proc
             started.set()
             _out, err = proc.communicate()

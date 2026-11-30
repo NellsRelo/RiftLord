@@ -51,6 +51,10 @@
  ["mip sizes", ["tests/offline/test_mipsizes.py"]],
  ["unrealpak", ["tests/offline/test_unrealpak.py"]],
  ["oodle paks", ["tests/offline/test_oodlepak.py"]],
+ ["file locks", ["tests/offline/test_filelock.py"]],
+ ["windows job objects", ["tests/offline/test_winjob.py"]],
+ ["recastgen parity", ["tests/offline/test_recastgen_parity.py"]],
+ ["notices runtimes", ["tests/offline/test_notices_runtimes.py"]],
  ["mirrored pieces", ["tests/offline/test_mirrored_pieces.py"]],
  ["compounds", ["tests/offline/test_compounds.py"]],
  ["textured previews", ["tests/offline/test_textured_previews.py"]],
@@ -91,5 +95,6 @@
  ["minimap: a Collides switch alone", ["tests/offline/test_minimap_collides.py"]],
  ["vertex paint and weathering preview", ["tests/offline/test_vertexpaint.py"]],
  ["plain stair and floor meshes walk on a scratch level", ["tests/offline/test_scratch_meshes.py"]],
- ["an idle added spawner in an appended wave", ["tests/offline/test_idle_spawner_appended.py"]]
+ ["an idle added spawner in an appended wave", ["tests/offline/test_idle_spawner_appended.py"]],
+ ["a scratch floor under a floor it connects to", ["tests/offline/test_scratch_layers.py"]]
 ]

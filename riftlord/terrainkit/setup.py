@@ -181,6 +181,9 @@ def start(force=False):
                 _RUN['failed'] = '%s: %s' % (LABEL, exc)
                 started.set()
                 return
+            from riftlord.core import winjob
+            from riftlord.types import setup as types_setup
+            winjob.contain(proc, types_setup.MEMORY_LIMIT)   # Windows: as types_setup._limits
             _RUN['proc'] = proc
             started.set()
             out = []

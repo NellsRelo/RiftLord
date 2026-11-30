@@ -55,6 +55,10 @@ CELL = 300.0
 
 #: Two heights within this are the same walkable surface; OMD3's AgentMaxStepHeight.
 STEP = 48.0
+#: Readings of one surface in one cell this far apart or more are separate layers (a
+#: tunnel under a room it connects to); closer, the highest is the floor. Over the large
+#: walker's height (360), under a storey (600).
+LAYER_GAP = 400.0
 
 #: A piece counts as walkable only if it is actually HORIZONTAL: its vertical extent must
 #: be no more than this fraction of its smaller horizontal one.
@@ -177,7 +181,10 @@ def cover(boxes, cell=CELL, step=STEP, lines=None):
             #: the box travels with the patch so its height can be read anywhere, not
             #: only at a cell centre -- see `_height_at`
             patches.append(patch)
-            geom.append((lo, hi, sloped, yaw))
+            #: with its flip (a fifth entry, _orient_slopes): without it a slope rising
+            #: toward -x or -y read its low end at its top, and never joined the floor
+            #: there (Mirror Image's east Big Stairs, 2026-11-29)
+            geom.append((lo, hi, sloped, yaw) + tuple(box[4:5]))
     if not patches:
         return []
 
@@ -228,46 +235,67 @@ def cover(boxes, cell=CELL, step=STEP, lines=None):
                            - _height_at(geom[b], bx, by)) <= step:
                         union(a, b)
 
-    #: a surface is {(cell): height}, taking the HIGHEST reading where patches overlap
-    surfaces = collections.defaultdict(dict)
+    #: A surface is {(cell): [height]}, the HIGHEST reading where patches overlap
+    #: within LAYER_GAP. Readings further apart are separate layers of one surface: a
+    #: tunnel under the room its stairs climb to is joined to that room, and taking only
+    #: the highest reading lost the tunnel's floor under it (Mirror Image's kobold tunnel).
+    surfaces = collections.defaultdict(lambda: collections.defaultdict(list))
     for n, patch in enumerate(patches):
         surf = surfaces[find(n)]
         for c, z in patch.items():
-            if c not in surf or z > surf[c]:
-                surf[c] = z
+            zs = surf[c]
+            for k, e in enumerate(zs):
+                if abs(e - z) <= LAYER_GAP:
+                    if z > e:
+                        zs[k] = z
+                    break
+            else:
+                zs.append(z)
 
     #: Two surfaces can claim one cell a few tens of uu apart, because OMD2 layers
     #: DECORATIVE floors over structural ones and the conversion emits both. Left in,
     #: they become two nearly-coincident sheets -- 260 cells of converted TheCrunch had
     #: a pair 40uu apart -- and the graph then has two components where the level has one
-    #: floor, with a mover able to be told it is on either. One floor per cell per step.
-    best = {}
+    #: floor, with a mover able to be told it is on either. One floor per cell per step:
+    #: the highest reading keeps it.
+    order = {key: n for n, key in enumerate(surfaces)}
+    claims = collections.defaultdict(list)
     for key, surf in surfaces.items():
-        for c, z in surf.items():
-            prev = best.get(c)
-            if prev is None or z > prev[0]:
-                best[c] = (z, key)
-    for key, surf in list(surfaces.items()):
-        for c in list(surf):
-            z, owner = best[c]
-            if owner != key and abs(surf[c] - z) <= step:
-                del surf[c]
+        for c, zs in surf.items():
+            for z in zs:
+                claims[c].append((z, key))
+    for c, got in claims.items():
+        kept = []
+        for z, key in sorted(got, key=lambda t: (-t[0], order[t[1]])):
+            if any(k != key and abs(z2 - z) <= step for z2, k in kept):
+                surfaces[key][c].remove(z)
+            else:
+                kept.append((z, key))
+    for key in list(surfaces):
+        surf = surfaces[key]
+        for c in [c for c, zs in surf.items() if not zs]:
+            del surf[c]
         if not surf:
             del surfaces[key]
 
     out = []
     for surf in surfaces.values():
-        #: each corner's height is the mean of the surface's cells touching it, so two
-        #: cells of one surface agree on their shared corners exactly
+        #: each corner's height is the mean of the surface's cells touching it in the same
+        #: layer, so two cells of one layer agree on their shared corners exactly
         corner = collections.defaultdict(list)
-        for (i, j), z in surf.items():
-            for ci in (i, i + 1):
-                for cj in (j, j + 1):
-                    corner[(ci, cj)].append(z)
-        height = {c: sum(v) / len(v) for c, v in corner.items()}
+        for (i, j), zs in surf.items():
+            for z in zs:
+                for ci in (i, i + 1):
+                    for cj in (j, j + 1):
+                        corner[(ci, cj)].append(z)
         for (i, j) in sorted(surf):
-            at = ((i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1))
-            out.append([(at_x(c[0]), at_y(c[1]), height[c]) for c in at])
+            for z in surf[(i, j)]:
+                at = ((i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1))
+                quad = []
+                for c in at:
+                    near = [v for v in corner[c] if abs(v - z) <= LAYER_GAP]
+                    quad.append((at_x(c[0]), at_y(c[1]), sum(near) / len(near)))
+                out.append(quad)
     return out
 
 

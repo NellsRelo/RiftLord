@@ -91,9 +91,9 @@ def _vswhere():
     try:
         got = subprocess.run([exe, '-latest', '-products', '*', '-requires',
                               'Microsoft.VisualStudio.Component.VC.Tools.x86.x64', '-property',
-                              'installationPath'], capture_output=True, text=True, timeout=60)
+                              'installationPath'], capture_output=True, text=True, errors='replace', timeout=60)
         ver = subprocess.run([exe, '-latest', '-products', '*', '-property',
-                              'installationVersion'], capture_output=True, text=True, timeout=60)
+                              'installationVersion'], capture_output=True, text=True, errors='replace', timeout=60)
     except (OSError, subprocess.SubprocessError):
         return None, None
     path = got.stdout.strip().splitlines()[0] if got.stdout.strip() else ''
@@ -123,7 +123,7 @@ def _find_compiler(root):
     if not clang:
         return None
     try:
-        ver = subprocess.run([clang, '--version'], capture_output=True, text=True,
+        ver = subprocess.run([clang, '--version'], capture_output=True, text=True, errors='replace',
                              timeout=60).stdout.splitlines()[0].strip()
     except (OSError, subprocess.SubprocessError, IndexError):
         return None
@@ -266,7 +266,7 @@ def compile_tool(out_path, status=None):
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     part = '%s.%d.part%s' % (out_path, os.getpid(), '.exe' if os.name == 'nt' else '')
     try:
-        got = subprocess.run(_command(root, comp, part), capture_output=True, text=True,
+        got = subprocess.run(_command(root, comp, part), capture_output=True, text=True, errors='replace',
                              cwd=os.path.dirname(out_path))
         if got.returncode or not os.path.isfile(part):
             raise SystemExit('pxcook did not build with %s: %s' % (
@@ -313,7 +313,7 @@ def _run(mode, payload, extra=()):
         src, dst = os.path.join(tmp, 'in.bin'), os.path.join(tmp, 'out.bin')
         with open(src, 'wb') as fh:
             fh.write(payload)
-        got = subprocess.run([tool, mode, src, dst, *extra], capture_output=True, text=True,
+        got = subprocess.run([tool, mode, src, dst, *extra], capture_output=True, text=True, errors='replace',
                              env=_env())
         if got.returncode:
             raise RuntimeError('pxcook %s failed: %s' % (mode, got.stderr.strip()))

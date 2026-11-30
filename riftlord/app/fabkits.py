@@ -272,7 +272,10 @@ def _popen(args):
         argv = NICE + (IONICE if shutil.which('ionice') else []) + argv
         kw['start_new_session'] = True
         kw['preexec_fn'] = _child_setup
-    return subprocess.Popen(argv, **kw)
+    proc = subprocess.Popen(argv, **kw)
+    from riftlord.core import winjob
+    winjob.contain(proc)                          # Windows: dies with the server, as _child_setup
+    return proc
 
 
 def _kill_group(proc):

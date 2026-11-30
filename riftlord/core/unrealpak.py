@@ -70,7 +70,7 @@ def write(pak_path, files):
             fh.write('\n'.join(lines) + '\n')
         part = pak_path + '.part'
         got = subprocess.run([exe, part, '-create=' + response], capture_output=True,
-                             text=True, timeout=TIMEOUT)
+                             text=True, errors='replace', timeout=TIMEOUT)
         if got.returncode != 0 or not os.path.isfile(part):
             raise SystemExit('UnrealPak failed (%s): %s' % (got.returncode,
                                                             (got.stdout + got.stderr)[-600:]))
@@ -100,7 +100,7 @@ def _extract(pak_path, key):
     part = tempfile.mkdtemp(prefix=key + '-', dir=cache)
     try:
         got = subprocess.run([exe, os.path.abspath(pak_path), '-Extract', part],
-                             capture_output=True, text=True, timeout=TIMEOUT,
+                             capture_output=True, text=True, errors='replace', timeout=TIMEOUT,
                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     except (OSError, subprocess.SubprocessError) as e:
         shutil.rmtree(part, ignore_errors=True)

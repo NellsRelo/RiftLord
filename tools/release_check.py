@@ -265,9 +265,9 @@ def check_native(srv, windows=False):
     """/api/tools' native status. On Linux recastgen runs (carried); pxcook is ready or
     buildable where this machine's UE 4.27 and a compiler are (omd3physx.tool_status),
     else says exactly omd3physx.unavailable_message(), and Fab conversion then
-    fabkits.UNAVAILABLE (the UI case `fab` shows it). On Windows (UNTESTED there: no
-    native tools are built for it yet, and no engine under Wine) each tool may only say it
-    is unavailable, worded for a person."""
+    fabkits.UNAVAILABLE (the UI case `fab` shows it). On Windows recastgen runs too
+    (recastgen-upstream.exe is carried); pxcook and Fab conversion may only say they are
+    unavailable, worded for a person (no engine under Wine)."""
     from riftlord.app import fabkits
     from riftlord.formats.omd3 import omd3physx
     native = srv.get('/api/tools').get('native')
@@ -276,8 +276,7 @@ def check_native(srv, windows=False):
     said = '; '.join('%s %s' % (k, native[k] or 'available') for k in ('pxcook', 'recastgen', 'fab'))
     if windows:
         return (native['pxcook'] is None or native['pxcook'].startswith(omd3physx.NEEDS)) and \
-            native['fab'] in (None, fabkits.UNAVAILABLE) and \
-            (native['recastgen'] is None or 'unavailable in this build' in native['recastgen']), said
+            native['fab'] in (None, fabkits.UNAVAILABLE) and native['recastgen'] is None, said
     status = omd3physx.tool_status()                  # this machine's, as the server sees it
     cooks = status['pxcook'] != 'missing'
     want = None if cooks else omd3physx.unavailable_message(status)

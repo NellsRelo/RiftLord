@@ -1074,6 +1074,17 @@ The cover's lattice lines are every floor edge plus `GRID_CELL` steps from the f
 a turned floor's cells run from its own origin, so moving a whole map moves its cover with it
 and joins nothing new and cuts nothing (`tests/offline/test_scratch_translate.py`).
 
+A floor under another floor it connects to keeps its cells (`navsurffloors.LAYER_GAP`, 400 uu,
+2026-11-29): the cover joins every piece a walker can step between into one surface, and kept
+one height per cell of a surface, the highest, so a tunnel under the room its stairs climb to
+lost its floor under that room (Mirror Image's kobold tunnel). Readings of one surface in one
+cell 400 uu or more apart are now separate layers, each cell's corners averaged within its own
+layer; closer readings still give one floor, the highest
+(`tests/offline/test_scratch_layers.py`). The same day: the cover's test of whether two
+pieces meet read a slope without its flip (`_orient_slopes`' fifth entry), so stairs climbing
+toward -x or -y read their low end at their top and never joined the floor there (a 74 uu
+step at Mirror Image's east Big Stairs); the same test file checks a turned copy.
+
 On a shipped level the regenerated walkable graph takes added kit pieces as geometry, each
 static mesh at its part transform and then the piece's, as the level's own Blueprint actors
 (`navregen.added_meshes`); before 2026-10-30 it left them out, so added kit floor was walkable
