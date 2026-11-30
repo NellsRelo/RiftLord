@@ -29,6 +29,9 @@ CACHE = 'gamefiles-index.json'
 
 _index = None
 _open = {}
+#: {pak filename: why} for the paks the last index build left out (filled only by a
+#: rebuild, not by loading the cached index).
+SKIPPED = {}
 
 
 def _root():
@@ -48,12 +51,18 @@ def index(refresh=False):
             _index = json.load(fh)
         return _index
     out = {}
+    SKIPPED.clear()
     for path in sorted(glob.glob(os.path.join(root, '*.pak'))):
+        chunk = os.path.basename(path)
         try:
             p = Pak(path)
-        except Exception:                            # noqa: BLE001
+        except Exception as e:                       # noqa: BLE001
+            SKIPPED[chunk] = 'unreadable: %s' % e
             continue
-        chunk = os.path.basename(path)
+        why = p.unreadable()
+        if why:
+            SKIPPED[chunk] = why
+            continue
         for name in p.files:
             out[name] = chunk
     try:

@@ -675,11 +675,12 @@ Blueprint is in the pak and placed with its class preloaded.
 
 From the same shaders (`riftlord/mapeditor/surfacelook.py` has the formulas). The amount is
 only a multiplier; where weathering lands is the surface's facing and its **vertex paint**
-(R, G, B, A; white when a mesh has none and its placement paints none):
+(R, G, B, A: the placement's paint, else its mesh's own vertex colours, else white):
 
 - **Snow** = Amount x SnowOverride x (R x up + (MRA green x (1 - B)) ^ power). `up` is
   |N.z| x min(3 x N.z, 1); snow trees and mountains use |N.z| x saturate(N.z ^ SnowBlend x
-  SnowContrast) and no paint. Power: walls 4, props 5, rock 10. So unpainted pieces take
+  SnowContrast) and no all-over term (the trees read no paint; the mountains read R).
+  Power: walls 4, props 5, rock 10. So unpainted pieces take
   snow only on upward faces; Icebound Mine's snowy rocks are painted B near 0, which lets
   snow cover the whole rough surface, steep faces too.
 - **Sand**: as snow (walls take `up` with SandBlend/SandContrast; props use B, not 1 - B, for
@@ -704,16 +705,49 @@ paint is its mean colour. UI smoke case `surfaces`.
 
 ## Vertex Paint
 
-A picked level placement of a static mesh, or an added mesh, has **Vertex Paint** R, G, B, A
-(0..1, each with Reset), one colour over every vertex. Several picked pieces are set
-together; a field they differ on is blank. Foliage instances have none (an instanced
-component holds one paint for all its instances). Plan data: `look.vertexPaint` {piece id:
-[r, g, b, a]} and an added mesh's `vertexPaint`. The build writes it as the component's
-OverrideVertexColors on every LOD of its mesh, LOD 0 keeping its lightmap Guid, LOD 1 on
-with a zero Guid as Icebound Mine's are (`riftlord/build/world/vertexpaint.py`), in the
-persistent level, the sublevels it touches, and on added meshes' root components.
-`tests/offline/test_vertexpaint.py`. Untested in game: probe Snow Test B (Pier Pressure
-Noboss: snow 1, blue; its 219 remaining Big_Stone_03_A placements painted B 0).
+A picked level placement of a static mesh, or an added mesh, has **Vertex Paint**: a field
+(slider and number, 0..1, with Reset) for each channel R, G, B, A that its materials read,
+the slider's ends named by what the channel gives there (`surfacelook.channels`, served
+with `/api/surfacelook`). A section none of the picked materials reads is not shown; a
+material whose master is not known shows all four channels, unnamed. Several picked pieces
+are set together; a field they differ on is blank. Foliage instances have none (an
+instanced component holds one paint for all its instances).
+
+What a channel does depends on the master (census of all 385 shipped masters' base-pass
+pixel shaders, 2026-11-25; `surfacelook.PAINT`):
+
+| master | R | G | B | A |
+|---|---|---|---|---|
+| Master_Structure (walls) | snow and sand on top | ice at 0 | snow and sand all over at 0 | moss relief (lightmapped only) |
+| Master_Prop | snow and sand on top | ice at 0 | snow all over at 0, sand all over at 1 | - |
+| Master_Terrain_Rock | snow and sand on top | ice at 0 | snow and sand all over at 0 | moss |
+| M_Ice_Formations | snow on top | - | snow all over at 0 | - |
+| Master_Snow_Mountains | snow on top | - | - | - |
+| Master_Enviro_MeshPaint_Shell, _Terrain | BC_1 at 0, BC_2 at 1 | BC_3 | BC_4 | back to BC_1 |
+| Master_Lava | EM_3 glow | EM_2 glow | EM_3 glow at 0, EM_1 glow at 1 | - |
+| Master_Water_Waterfall | BC_Far foam | BC_Far foam at 0, BC_Near foam at 1 | BC_Blue | - |
+| Master_Foliage | - | - | - | leaves (none draw at 0) |
+| M_organic_master | red detail at 0, global colour at 1 | green detail at 0 | blue detail at 0 | - |
+| M_island_mesh_master | - | - | blue detail at 0 | - |
+
+The layer masters name each end by the instance's texture. 69 UI, particle, character
+and grass masters read some channels for uses not worked out (`UNDECODED`); none is on a
+level placement. Every other master reads none (Master_SnowTrees among them).
+
+A placement's colour before the plan's: its own paint (OverrideVertexColors; Icebound Mine
+paints 3,981 placements, 442 of them by hand with ten or more colours), else its mesh's own
+vertex colours (70 shipped meshes carry some, on about 1,500 placements: props, walls, the
+beach island cliffs), else white. The fields show its mean.
+
+Plan data: `look.vertexPaint` {piece id: [r, g, b, a]} and an added mesh's `vertexPaint`,
+each channel 0..1 or null. A set channel is that value on every vertex; a null channel
+keeps what the placement had, vertex by vertex, so a hand-painted wall keeps its pattern
+on the channels left alone. The build writes the component's OverrideVertexColors on every
+LOD of its mesh, LOD 0 keeping its lightmap Guid, LOD 1 on with a zero Guid as Icebound
+Mine's are (`riftlord/build/world/vertexpaint.py`), in the persistent level, the sublevels
+it touches, and on added meshes' root components. `tests/offline/test_vertexpaint.py`;
+UI smoke case `surfaces`. Proven in game 2026-11-25 by probe Snow Test B (Pier Pressure
+Noboss: snow 1, blue; its 219 Big_Stone_03_A placements painted B 0 drew blue all over).
 
 ## Lighting
 
@@ -1011,8 +1045,9 @@ opens.
 
 All three snaps (ground spawner, ground path point, unstable rift) look on the floor the
 open plan leaves, graph 0 of `riftfloor.plan_floor`: on a **scratch level**, the plan's own
-floor and nothing of the host's -- its walkable kit, Fab and terrain pieces and grinder pits
-as the build's graph has them (`scratch.floor_quads`, the quads `scratch.cover` starts from,
+floor and nothing of the host's -- its walkable kit, Fab and terrain pieces, plain floor
+meshes (`Floor*`) and plain stair and ramp meshes, and grinder pits as the build's graph has
+them (`scratch.floor_quads`, the quads `scratch.cover` starts from,
 before walls take cells away: a wall that costs a cell its graph polygon does not change the
 floor's height); on a **shipped level**, the level's graph less the polygons standing on
 floor the plan removes or moves away (`navsurfcarve.doomed`), plus the same plan floor and
@@ -1478,6 +1513,20 @@ the definitions; `web/src/compounds.js` and `web/src/decortools.js` place them.
   `python3 -m riftlord.mapeditor.chandelier --check DIR`, `tests/offline/test_chandelier.py`.
 * Copy and paste keep a whole copied group a group (fresh id, its door copied too); box
   select picks whole groups, and added foliage while the Foliage layer shows.
+* **Turn Copy** (selection panel, under Flip): copies the selection turned 90, 180 or 270
+  degrees about the rift, the selection's middle, or a typed point (Around: Rift, Selection,
+  Point; X and Y in Unreal units). The copies arrive selected, like a paste, and the turn
+  is undone with Ctrl+Z. Built for point-symmetric levels: build one half, Turn Copy it 180
+  degrees about the rift (Mirror Image, 2026-11-29). `main.js` `turnCopyPicked`, UI case
+  `turncopy`.
+* **Plain stair, ramp and floor meshes on a scratch level** walk like the same meshes on a
+  shipped level, whose regenerated graph takes real geometry: `scratch._walkable` makes a
+  mesh named with `SLOPE_WORDS` a slope and one starting `Floor` a floor; every other plain
+  mesh is still left out of the cover. A stair mesh's rise is read off its own upward faces
+  (`scratch._mesh_ramp`), because a flight between two flights has no flat floor at either
+  end to infer it from (`navsurffloors._orient_slopes`). Before 2026-11-29 a scratch level
+  ignored them, so Mirror Image's Big Stairs (Stairs_4x_4_SB) and The Hallway's stairs were
+  gaps no route crossed. `tests/offline/test_scratch_meshes.py`.
 * **Gate doors** are `doors` entries with the gate's `group`. Moving or turning the
   group moves the door with it (`compounds.follow`); the door can be selected and moved
   alone; deleting every member of the group deletes its door (`removeWith`), Ungroup

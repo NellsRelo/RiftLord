@@ -1235,7 +1235,7 @@ def verify(data, db=None):
     bad = []
     z = zenpackage.ZenPackage(data)
     if z.to_bytes() != bytes(data):
-        bad.append('the package does not survive its own round trip')
+        bad.append('the package does not survive a round trip')
     view = trace_omdd.Package(game, z.name, None, None, data)
     types = bpclass5.BlueprintTypes(game)
     paths = typedb5.script_paths(game)

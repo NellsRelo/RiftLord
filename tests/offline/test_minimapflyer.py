@@ -162,8 +162,14 @@ flown['points'][1]['at'] = [-630.9, -500.0, 333.3]
 check('moving a flyer point redraws the preview', mm.preview_key('Scenario_01', flown, 64) != key)
 walked = copy.deepcopy(plan)
 walked['points'].append({'id': 9, 'at': [400.0, 5000.0, 30.0], 'next': []})
-check('adding a point off the flyer routes keeps the drawing',
-      mm.preview_key('Scenario_01', walked, 64) == key)
+# route points are preview geometry since 2026-11-23 (PREVIEW_GEOMETRY: the rebuilt
+# walkable graph is made along the routes, navregen), so a new ground point redraws too
+check('adding a ground route point redraws the preview (the rebuilt floor follows routes)',
+      mm.preview_key('Scenario_01', walked, 64) != key)
+looked = copy.deepcopy(plan)
+looked['waves'] = [{'spawns': {}}]
+check('a change the drawing does not show (the waves) keeps the drawing',
+      mm.preview_key('Scenario_01', looked, 64) == key)
 
 bad = [c for c in checks if not c[1]]
 for name_, ok, detail in checks:

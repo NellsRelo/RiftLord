@@ -27,10 +27,12 @@ TINT_MAX = 4.0
 
 
 class _Reader:
-    def __init__(self, data, names):
+    def __init__(self, data, names, numbered=False):
         self.d = data
         self.o = 0
         self.names = names
+        #: names keep their FName number, as the engine spells it ('BC' number 2 = 'BC_1')
+        self.numbered = numbered
 
     def i32(self):
         v = struct.unpack_from('<i', self.d, self.o)[0]
@@ -39,8 +41,9 @@ class _Reader:
 
     def name(self):
         i = self.i32()
-        self.i32()
-        return self.names[i] if 0 <= i < len(self.names) else '?'
+        number = self.i32()
+        got = self.names[i] if 0 <= i < len(self.names) else '?'
+        return '%s_%d' % (got, number - 1) if self.numbered and number > 0 else got
 
 
 class _Elements(dict):
@@ -149,8 +152,9 @@ def _value(r, kind, struct_name, inner, size, depth):
     return None
 
 
-def _export_props(path):
-    """(names, imports, {property: value}) of a material package's main export."""
+def _export_props(path, numbered=False):
+    """(names, imports, {property: value}) of a material package's main export; names
+    with their FName numbers when `numbered`."""
     from riftlord.core import gamefiles
     from riftlord.formats.ue.uassetio import Package
     ua, ux = gamefiles.package(path)
@@ -165,7 +169,7 @@ def _export_props(path):
         ni = struct.unpack_from('<i', bytes(e['meta']), 16)[0]
         if not 0 <= ni < len(names) or names[ni] != leaf:
             continue
-        r = _Reader(data, names)
+        r = _Reader(data, names, numbered)
         return names, pkg, _props(r, len(data))
     return names, pkg, {}
 

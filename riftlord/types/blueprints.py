@@ -25,20 +25,31 @@ def read(log=None, progress=None, refresh=False):
     from bpkit.typedb import add_package
     log = log or (lambda _s: None)
     t0 = time.time()
-    keys = [k for k in gamefiles.index(refresh=refresh)
-            if k.endswith('.uasset') and '/Content/' in k]
+    from riftlord.formats.ue.pak import UnsupportedCompression
+    index = gamefiles.index(refresh=refresh)
+    keys = [k for k in index if k.endswith('.uasset') and '/Content/' in k]
     log('index: %d packages in %.1f s' % (len(keys), time.time() - t0))
+    skipped = dict(gamefiles.SKIPPED)
+    for chunk, why in sorted(skipped.items()):
+        log('skipped %s: %s' % (chunk, why))
     db = {'classes': {}, 'structs': {}, 'functions': {}, 'struct_sizes': {}}
     by_name, by_reference = set(), set()
     read_count = failed = 0
     for n, key in enumerate(keys):
         if progress and n % 200 == 0:
             progress(n, len(keys))
-        ua = gamefiles.read(key)
-        if not any(m in ua for m in MARKERS):
+        if index[key] in skipped:
             continue
         try:
+            ua = gamefiles.read(key)
+            if not any(m in ua for m in MARKERS):
+                continue
             p = Package.read(ua, gamefiles.read(key[:-7] + '.uexp'))
+        except UnsupportedCompression as e:
+            # the rest of this pak would fail the same way
+            skipped[index[key]] = str(e)
+            log('skipped %s' % e)
+            continue
         except Exception:                                 # noqa: BLE001
             failed += 1
             continue
@@ -52,6 +63,7 @@ def read(log=None, progress=None, refresh=False):
     db['virtual_names'] = sorted(by_name)
     db['final_references'] = sorted(by_reference)
     db['packages'] = read_count
+    db['skipped_paks'] = skipped
     return db
 
 

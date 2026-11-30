@@ -205,7 +205,7 @@ def shape(bp_name):
         kind = next((f for f in BREAK_FNS if calls.get(f)), None)
         breaks[wave] = kind
     if close is None:
-        raise buildmessage.internal('writing the waves',
+        raise buildmessage.internal('write the waves',
                                     '%s never closes: no OnslaughtEnd within %d waves'
                                     % (bp_name, WAVE_LIMIT))
 
@@ -287,7 +287,7 @@ def insert_before(nodes, anchor, fresh):
         if n is anchor:
             nodes.insert(j, fresh)
             return True
-    raise buildmessage.internal('writing the waves',
+    raise buildmessage.internal('write the waves',
                                 'the statement to insert before is no longer in the function')
 
 
@@ -297,7 +297,7 @@ def insert_after(nodes, anchor, fresh):
         if n is anchor:
             nodes.insert(j + 1, fresh)
             return True
-    raise buildmessage.internal('writing the waves',
+    raise buildmessage.internal('write the waves',
                                 'the statement to insert after is no longer in the function')
 
 
@@ -481,7 +481,7 @@ def copy_spawn(mm, node):
     """A standalone copy of a spawn statement, for a door a wave never used."""
     import copy
     if node is None:
-        raise buildmessage.internal('writing the waves',
+        raise buildmessage.internal('write the waves',
                                     'this coordinator has no spawn statement to copy')
     return copy.deepcopy(node)
 
@@ -1055,7 +1055,7 @@ def add_spawner_arms(bp_name, wanted, protos, note=lambda _s: None, only_waves=N
                                    'OnslaughtWaveBreak', 10.0, keep=False)
                     if block_entry is None:
                         raise buildmessage.internal(
-                            'writing the waves', 'wave %d spawner %d: the copied block lost '
+                            'write the waves', 'wave %d spawner %d: the copied block lost '
                             'its entry statement' % (number, spawner))
                     head = bppatch.append_wave(nodes, mm, names, resolve,
                                                head or entry, number, spawner,
@@ -1110,7 +1110,7 @@ def author(spec, sh, protos, note=lambda _s: None):
         if settings:
             cdo_at, _cdo = class_default(pkg, names, resolve)
             if cdo_at is None:
-                raise buildmessage.internal('writing the waves', 'the coordinator has no '
+                raise buildmessage.internal('write the waves', 'the coordinator has no '
                                             'class default object for the mission settings')
             write_settings(pkg, names, cdo_at, settings, note)
         eps = bppatch.entry_points(pkg, names, resolve)
@@ -1308,7 +1308,7 @@ def author(spec, sh, protos, note=lambda _s: None):
                             doors.setdefault(number, []).append(clones)
                             if block_entry is None:
                                 raise buildmessage.internal(
-                                    'writing the waves', 'wave %d door %d: the copied block '
+                                    'write the waves', 'wave %d door %d: the copied block '
                                     'lost its entry statement' % (i + 1, spawner))
                             head = bppatch.append_wave(
                                 nodes, mm, names, resolve, head or entry,
@@ -1410,10 +1410,13 @@ def author(spec, sh, protos, note=lambda _s: None):
                                        (wave.get('spawns') or {}).get(str(s), []))}
                     # the one block per wave that keeps the break, coin and events:
                     # the first spawner that sends something
+                    # every spawner the waves use gets an arm, empty when it sends
+                    # nothing this wave: without one its dispatch falls through to the
+                    # host's own ladder, which ends its onslaught there (Mirror Image,
+                    # 2026-11-29: 4 host waves, 9 authored, spawners 3-6 idle in wave 7
+                    # closed at 7 and waves 8-9 never played)
                     arms = [s for s in sorted(set(spawners) | closers)
-                            if (donor_wave, s) in wmap or (
-                                fallback is not None
-                                and (s in has_rows or s in closers))]
+                            if (donor_wave, s) in wmap or fallback is not None]
                     home = next((s for s in arms if s in has_rows),
                                 arms[0] if arms else None)
                     for spawner in arms:
@@ -1483,7 +1486,7 @@ def author(spec, sh, protos, note=lambda _s: None):
                                 clones.insert(clones.index(anchor) + 1, fresh)
                         if block_entry is None:
                             raise buildmessage.internal(
-                                'writing the waves', 'wave %d spawner %d: the cloned block '
+                                'write the waves', 'wave %d spawner %d: the cloned block '
                                 'lost its entry statement' % (number, spawner))
                         close_block = wmap.get((sh['close'], spawner),
                                                wmap[(sh['close'],
@@ -3134,7 +3137,7 @@ def bundle(spec, note=lambda _s: None):
     note('bundling into %s' % os.path.basename(target['pak']))
     coord_asset = _inner(target['coordinator'], '.uasset')
     if coord_asset not in files:
-        raise buildmessage.internal('writing the waves', '%s has no coordinator at %s'
+        raise buildmessage.internal('write the waves', '%s has no coordinator at %s'
                                     % (os.path.basename(target['pak']),
                                        target['coordinator']))
 
@@ -3190,7 +3193,7 @@ def bundle(spec, note=lambda _s: None):
     if bad:
         #: Name them. "1 check(s) failed" sends the author looking through a log for
         #: something the message already knows.
-        raise buildmessage.internal('writing the waves', 'nothing written -- %s'
+        raise buildmessage.internal('write the waves', 'nothing written -- %s'
                                     % '; '.join('%s: %s' % (r['name'], r['detail'])
                                                 for r in bad))
 
@@ -3363,7 +3366,7 @@ def build(spec, note=lambda _s: None):
         note('  %-4s %-46s %s' % ('OK' if ok else 'FAIL', name, detail))
         failures += 0 if ok else 1
     if failures:
-        raise buildmessage.internal('writing the waves',
+        raise buildmessage.internal('write the waves',
                                     '%d check(s) failed; nothing written' % failures)
 
     common = {'checks': checks, 'events': events_view(events),

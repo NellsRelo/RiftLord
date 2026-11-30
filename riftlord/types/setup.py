@@ -573,6 +573,7 @@ def _step(step, log, progress):
         from riftlord.types import blueprints
         got = blueprints.read(log, progress, refresh=True)
         report = {k: len(got[k]) for k in ('classes', 'structs', 'functions', 'struct_sizes')}
+        report['skipped_paks'] = got['skipped_paks']
         return got, report
     raise ValueError(step)
 

@@ -585,15 +585,20 @@ class Handler(BaseHTTPRequestHandler):
                 opts = body or {}
                 return self._send(200, bucket.update_campaign(str(opts.get('key') or ''),
                                                               opts.get('values')))
-            #: {materials: [name]}: how each weathers in the viewport, and the level's
-            #: vertex paint by piece id (riftlord/mapeditor/surfacelook.py)
+            #: {materials: [name], meshes: [name]}: how each material weathers in the
+            #: viewport and what it does with each vertex paint channel, the level's vertex
+            #: colours by piece id, and the meshes' own (riftlord/mapeditor/surfacelook.py)
             if path.startswith('/api/surfacelook/'):
                 from riftlord.mapeditor import surfacelook
                 opts = body or {}
                 name = path.rsplit('/', 1)[-1]
+                want = opts.get('materials') or []
                 return self._send(200, {
-                    'materials': surfacelook.materials(opts.get('materials') or []),
-                    'paint': {} if opts.get('scratch') else surfacelook.paint(name)})
+                    'materials': surfacelook.materials(want),
+                    'channels': surfacelook.paint_channels(want),
+                    'meshPaint': surfacelook.mesh_paint(opts.get('meshes') or []),
+                    'paint': {} if opts.get('scratch') or opts.get('noPaint')
+                    else surfacelook.paint(name)})
             #: the minimap a build would redraw for this plan (riftlord/minimapredraw.py)
             if path.startswith('/api/minimap/'):
                 from riftlord.build.minimap import minimapredraw

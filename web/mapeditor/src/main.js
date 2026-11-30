@@ -3294,6 +3294,7 @@ function showPickedProps () {
     crystalHtml(picked.length === 1 ? one : null, plan) +
     trapGridSection() +
     (picked.some(p => isCrystal(p.added)) ? '' : flipSection()) +
+    (picked.some(p => isCrystal(p.added)) ? '' : turnCopySection()) +
     lightSection() +
     levelActorSection() +
     (teleportPartners(picked.filter(p => !p.added)).length
@@ -3335,6 +3336,7 @@ function showPickedProps () {
   for (const b of body.querySelectorAll('[data-flip]')) {
     b.addEventListener('click', () => flipPicked(b.dataset.flip))
   }
+  wireTurnCopy()
   lit.wireTargets(body, lightTargets(), (fn) => {
     snapshot()
     fn()
@@ -5370,6 +5372,17 @@ let clipboard = []
  * piece gives back a kit piece with all of its components rather than one mesh.
  */
 function copySelection () {
+  const out = selectionCopies()
+  if (!out.length) {
+    flash('Nothing selected to copy.')
+    return
+  }
+  clipboard = out.concat(compounds.copiedDoors(picked))
+  flash(`Copied ${out.length} piece(s). Ctrl+V to paste.`)
+}
+
+/** The current selection as copies (plan entries), without its doors. */
+function selectionCopies () {
   //: a level kit assembly is copied as ONE kit piece at its actor's matrix, so the copy
   //: moves as a whole; its parts are copied as meshes only while the class is unread
   const kits = []
@@ -5406,12 +5419,7 @@ function copySelection () {
     kind: p.added ? p.added.kind : 'mesh',
     matrix: (p.matrix || []).slice(),
   })))
-  if (!out.length) {
-    flash('Nothing selected to copy.')
-    return
-  }
-  clipboard = out.concat(compounds.copiedDoors(picked))
-  flash(`Copied ${out.length} piece(s). Ctrl+V to paste.`)
+  return out
 }
 
 /** Paste the clipboard as added meshes, one cell over (or `inPlace`, exactly where the
@@ -5429,11 +5437,85 @@ async function pasteClipboard (inPlace = false) {
     flash('Nothing copied yet.')
     return
   }
-  snapshot()
   const step = inPlace ? 0 : PASTE_OFFSET
-  const shift = new THREE.Matrix4().makeTranslation(step, step, 0)
+  await placeCopies(clipboard, new THREE.Matrix4().makeTranslation(step, step, 0))
+  flash(`Pasted ${clipboard.length} piece(s)${inPlace ? ' in place' : ''}.`)
+}
+
+//: Turn Copy's angles (degrees about Z) and the points it turns about.
+const TURN_COPY_ANGLES = [180, 90, 270]
+const TURN_COPY_PIVOTS = [['rift', 'Rift'], ['selection', 'Selection'], ['point', 'Point']]
+//: The last choices, kept while the page is open.
+const turnCopy = { angle: 180, pivot: 'rift', x: 0, y: 0 }
+
+/** Where Turn Copy turns about, [x, y] in Unreal space, or null. */
+function turnCopyPivot () {
+  if (turnCopy.pivot === 'point') return [+turnCopy.x || 0, +turnCopy.y || 0]
+  if (turnCopy.pivot === 'rift') {
+    const at = planRift()
+    return at ? [at[0], at[1]] : null
+  }
+  const box = new THREE.Box3()
+  for (const parts of pickUnits()) {
+    const b = unitBox(parts)
+    if (b) box.union(b)
+  }
+  if (box.isEmpty()) return null
+  const mid = box.getCenter(new THREE.Vector3())
+  return [mid.x, mid.y]
+}
+
+/** Copy the selection turned `turnCopy.angle` degrees about a vertical axis through the
+ * chosen point: one half of a point-symmetric level gives the other. The copies arrive
+ * selected, like a paste. Undoable. */
+async function turnCopyPicked () {
+  const items = selectionCopies().concat(compounds.copiedDoors(picked))
+  if (!items.length) { flash('Pick something to copy first.'); return }
+  const at = turnCopyPivot()
+  if (!at) { flash('This level has no rift to turn about.'); return }
+  const turn = new THREE.Matrix4().makeTranslation(at[0], at[1], 0)
+    .multiply(new THREE.Matrix4().makeRotationZ(THREE.MathUtils.degToRad(turnCopy.angle)))
+    .multiply(new THREE.Matrix4().makeTranslation(-at[0], -at[1], 0))
+  await placeCopies(items, turn)
+  flash(`Turned ${items.length} piece(s) ${turnCopy.angle}°.`)
+}
+
+function turnCopySection () {
+  if (!pickUnits().length) return ''
+  const angles = TURN_COPY_ANGLES.map(a =>
+    `<option value="${a}"${a === turnCopy.angle ? ' selected' : ''}>${a}°</option>`).join('')
+  const pivots = TURN_COPY_PIVOTS.map(([v, label]) =>
+    `<option value="${v}"${v === turnCopy.pivot ? ' selected' : ''}>${label}</option>`).join('')
+  return '<h2>Turn Copy</h2><div class="pair">' +
+    `<label class="pick"><span>Angle</span><select id="turncopyangle">${angles}</select></label>` +
+    `<label class="pick"><span>Around</span><select id="turncopypivot">${pivots}</select></label></div>` +
+    (turnCopy.pivot === 'point'
+      ? '<div class="pair">' +
+        `<label class="pick"><span>X</span><input id="turncopyx" type="number" step="150" value="${turnCopy.x}"></label>` +
+        `<label class="pick"><span>Y</span><input id="turncopyy" type="number" step="150" value="${turnCopy.y}"></label></div>`
+      : '') +
+    '<button id="turncopy">Turn Copy</button>'
+}
+
+function wireTurnCopy () {
+  if (!el('turncopy')) return
+  el('turncopyangle').addEventListener('change', (ev) => { turnCopy.angle = +ev.target.value })
+  el('turncopypivot').addEventListener('change', (ev) => {
+    turnCopy.pivot = ev.target.value
+    showProps()
+  })
+  if (el('turncopyx')) el('turncopyx').addEventListener('change', (ev) => { turnCopy.x = +ev.target.value })
+  if (el('turncopyy')) el('turncopyy').addEventListener('change', (ev) => { turnCopy.y = +ev.target.value })
+  el('turncopy').addEventListener('click', () => turnCopyPicked())
+}
+
+/** Add copies of plan entries, each moved by `move` (a world-space matrix applied before
+ * its own), and select them. Undoable. */
+async function placeCopies (items, move) {
+  snapshot()
+  const shift = move
   let tid = nextTeleporterId()
-  const made = clipboard.map(item => ({
+  const made = items.map(item => ({
     ...item, grids: item.grids ? item.grids.slice() : undefined,
     name: item.name, kind: item.kind,
     //: a pasted teleporter is a new one, linked to nothing yet
@@ -5455,7 +5537,6 @@ async function pasteClipboard (inPlace = false) {
   wiringPick = null
   refreshPicked()
   showProps()
-  flash(`Pasted ${made.length} piece(s)${inPlace ? ' in place' : ''}.`)
 }
 
 async function addPiece (row, at) {
@@ -5573,7 +5654,7 @@ async function drawAdded (entry) {
     if (entry.kind === 'mesh' || entry.kind === 'kit') {
       tintAddedPart(mesh, entry, entry.kind === 'mesh' ? MESH_PART : part.component)
     }
-    if (entry.kind === 'mesh') surfacelook.paintObject(mesh, entry.vertexPaint || null)
+    if (entry.kind === 'mesh') surfacelook.paintObject(mesh, drawnPaint({ added: entry }))
     groups.newGeo.add(mesh)
     drewAny = true
   }
@@ -7641,6 +7722,7 @@ function paintSection () {
 const WHITE_PAINT = [1, 1, 1, 1]
 //: the Vertex Paint fields' channel names
 const PAINT_CHANNELS = ['R', 'G', 'B', 'A']
+const CHANNEL_KEYS = ['r', 'g', 'b', 'a']
 
 /** What a picked piece's Vertex Paint sets: {piece} for a level placement of a static mesh
  * (not foliage), {added} for an added mesh; null when it can carry none. */
@@ -7652,15 +7734,25 @@ function vertexPaintTarget (p) {
   return null
 }
 
-/** The paint a target has without the plan's: what it shipped with, else white. */
+/** The mean colour a target has without the plan's: its placement's paint, else its
+ * mesh's own vertex colours, else white. */
 function basePaint (t) {
-  return (t.piece && surfacelook.shipped(t.piece.id)) || WHITE_PAINT
+  if (t.added) return surfacelook.meshOwn(t.added.name) || WHITE_PAINT
+  return surfacelook.shipped(t.piece.id) || WHITE_PAINT
 }
 
-/** The plan's paint of a target, or undefined. */
+/** The plan's paint of a target ([r, g, b, a], a channel null where it keeps its own), or
+ * undefined. */
 function planPaint (t) {
   if (t.added) return t.added.vertexPaint
   return ((plan.look || {}).vertexPaint || {})[String(t.piece.id)]
+}
+
+/** [r, g, b, a] a target draws with: the plan's channels over its own. */
+function drawnPaint (t) {
+  const own = planPaint(t)
+  const base = basePaint(t)
+  return own ? base.map((x, k) => own[k] == null ? x : own[k]) : base
 }
 
 /** Store a target's paint (undefined takes the plan's out). */
@@ -7678,31 +7770,65 @@ function setPlanPaint (t, rgba) {
   else delete plan.look.vertexPaint
 }
 
-/** The Vertex Paint section for the picked pieces, or '' when one cannot carry it. */
+/** The `surfacePath` of every material a target draws with. */
+function vertexPaintMaterials (t) {
+  const objs = t.added
+    ? groups.newGeo.children.filter(m => m.userData.addedEntry === t.added)
+    : [instByMesh.get(t.piece.group || t.piece.mesh)].filter(Boolean)
+  const out = new Set()
+  for (const o of objs) {
+    o.traverse((x) => {
+      if (!x.isMesh) return
+      for (const m of Array.isArray(x.material) ? x.material : [x.material]) {
+        if (m && m.userData && m.userData.surfacePath) out.add(m.userData.surfacePath)
+      }
+    })
+  }
+  return [...out]
+}
+
+//: true when the Vertex Paint section was drawn before its materials' channels arrived
+let paintChannelsPending = false
+
+/** The Vertex Paint section for the picked pieces, or '' when one cannot carry it or their
+ * materials read no vertex colour: a field per channel a material reads, its ends named
+ * by what the channel gives there (surfacelook.channels). */
 function vertexPaintSection () {
+  paintChannelsPending = false
   if (!picked.length) return ''
   const ts = picked.map(vertexPaintTarget)
   if (ts.some(t => !t)) return ''
+  const paths = [...new Set(ts.flatMap(vertexPaintMaterials))]
+  const known = paths.length ? surfacelook.channelsOf(paths) : null
+  if (known === undefined) paintChannelsPending = true
+  const reads = known
+    ? [0, 1, 2, 3].filter(k => known[CHANNEL_KEYS[k]]) : [0, 1, 2, 3]
+  if (!reads.length) return ''
   const field = (k) => {
-    const vals = new Set(ts.map(t => (planPaint(t) || basePaint(t))[k]))
+    const vals = new Set(ts.map(t => drawnPaint(t)[k]))
     const now = vals.size === 1 ? [...vals][0] : ''
-    const changed = ts.some(t => planPaint(t) && planPaint(t)[k] !== basePaint(t)[k])
+    const changed = ts.some(t => planPaint(t) && planPaint(t)[k] != null)
     const reset = changed
       ? `<button type="button" class="litreset" data-vpaint-reset="${k}">Reset</button>` : ''
-    return `<label class="pick"><span>${PAINT_CHANNELS[k]}${reset}</span>` +
-      `<input type="number" data-vpaint="${k}" min="0" max="1" step="0.05" value="${now}"></label>`
+    const ends = known && known[CHANNEL_KEYS[k]]
+    const endText = (side) => escapeText(((ends || {})[side] || []).join(', '))
+    return `<div class="pick vpaint" data-vpaint-channel="${k}"><span>${PAINT_CHANNELS[k]}${reset}</span>` +
+      `<div class="vprow"><input type="range" data-vpaint-range="${k}" min="0" max="1" ` +
+      `step="0.05" value="${now === '' ? 0.5 : now}">` +
+      `<input type="number" data-vpaint="${k}" min="0" max="1" step="0.05" value="${now}"></div>` +
+      (ends ? `<div class="vpends"><span data-vpaint-low>${endText('low')}</span>` +
+        `<span data-vpaint-high>${endText('high')}</span></div>` : '') + '</div>'
   }
-  return '<h2>Vertex Paint</h2><div class="pair">' + [0, 1, 2, 3].map(field).join('') + '</div>'
+  return '<h2>Vertex Paint</h2>' + reads.map(field).join('')
 }
 
 /** Set channel `k` of every picked target to `v` (undefined: back to its own). */
 function setPickedPaint (k, v) {
   snapshot()
   for (const t of picked.map(vertexPaintTarget).filter(Boolean)) {
-    const base = basePaint(t)
-    const next = (planPaint(t) || base).slice()
-    next[k] = v === undefined ? base[k] : Math.min(1, Math.max(0, v))
-    setPlanPaint(t, next.every((x, i) => x === base[i]) ? undefined : next)
+    const next = (planPaint(t) || [null, null, null, null]).slice()
+    next[k] = v === undefined ? null : Math.min(1, Math.max(0, v))
+    setPlanPaint(t, next.every(x => x == null) ? undefined : next)
   }
   applyVertexPaint()
   showProps()
@@ -7710,11 +7836,18 @@ function setPickedPaint (k, v) {
 
 /** Wire vertexPaintSection's fields. */
 function wireVertexPaint (body) {
-  for (const input of body.querySelectorAll('[data-vpaint]')) {
+  for (const input of body.querySelectorAll('[data-vpaint], [data-vpaint-range]')) {
+    const k = +(input.dataset.vpaint ?? input.dataset.vpaintRange)
     input.addEventListener('change', () => {
       const v = parseFloat(input.value)
-      if (Number.isFinite(v)) setPickedPaint(+input.dataset.vpaint, v)
+      if (Number.isFinite(v)) setPickedPaint(k, v)
     })
+    if (input.type === 'range') {
+      input.addEventListener('input', () => {
+        const box = body.querySelector(`[data-vpaint="${k}"]`)
+        if (box) box.value = input.value
+      })
+    }
   }
   for (const b of body.querySelectorAll('[data-vpaint-reset]')) {
     b.addEventListener('click', () => setPickedPaint(+b.dataset.vpaintReset, undefined))
@@ -7731,13 +7864,15 @@ function applyVertexPaint () {
     const any = inst.geometry.attributes.aPaint || pieces.some(p => own[String(p.id)])
     if (!any) continue
     pieces.forEach((p, i) => {
-      surfacelook.paintInstance(world, inst, i, own[String(p.id)] || surfacelook.shipped(p.id) || WHITE_PAINT)
+      surfacelook.paintInstance(world, inst, i, drawnPaint({ piece: p }))
     })
   }
   for (const o of groups.newGeo.children) {
     const e = o.userData && o.userData.addedEntry
-    if (e && e.kind === 'mesh') surfacelook.paintObject(o, e.vertexPaint || null)
+    if (e && e.kind === 'mesh') surfacelook.paintObject(o, drawnPaint({ added: e }))
   }
+  //: the picked pieces' Vertex Paint fields, once their materials' channels are known
+  if (paintChannelsPending && picked.length) showProps()
 }
 
 /** [[target, slot]] for every slot of every target. */

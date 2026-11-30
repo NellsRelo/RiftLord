@@ -44,9 +44,8 @@ function program (d) {
     if (s.up === 'blend') defs['SURF_' + L + '_BLEND'] = ''
     if (s.all) defs['SURF_' + L + '_ALL'] = s.all === 'b' ? 2 : 1
     if (s.clamp) defs['SURF_' + L + '_CLAMP'] = ''
-    if (d.family === 'Master_SnowTrees' || d.family === 'Master_Snow_Mountains') {
-      defs['SURF_' + L + '_NOPAINT'] = ''
-    }
+    //: the snow trees read no vertex colour (the snow mountains read R)
+    if (d.family === 'Master_SnowTrees') defs['SURF_' + L + '_NOPAINT'] = ''
     u['s' + L + 'Amount'] = scalar(s.mpc)
     u['s' + L + 'Over'] = { value: s.over }
     u['s' + L + 'Blend'] = { value: new THREE.Vector2(s.blend, s.contrast) }
@@ -247,6 +246,10 @@ function withPaint (inst, arr) {
 
 //: material name -> description, or null once asked and not weathering
 const described = new Map()
+//: material name -> {channel: {low, high}} it reads, {} for none, null when unknown
+const channelMap = new Map()
+//: mesh name -> mean [r, g, b, a] of its own vertex colours, or null
+const meshColours = new Map()
 //: piece id -> [r, g, b, a] of the open level
 let paint = {}
 let paintLevel = null
@@ -268,16 +271,27 @@ export async function attach (root, levelName, scratch, fetchJson, pieceOf) {
       }
     }
   })
-  if (!mats.length) return
+  const meshes = []
+  root.traverse((o) => {
+    const e = o.userData && o.userData.addedEntry
+    if (e && e.kind === 'mesh' && e.name && !meshColours.has(e.name)) meshes.push(e.name)
+  })
+  if (!mats.length && !meshes.length) return
   const ask = [...new Set(mats.map(m => m.userData.surfacePath))].filter(p => !described.has(p))
   const wantPaint = paintLevel !== levelName
-  if (ask.length || wantPaint) {
+  if (ask.length || wantPaint || meshes.length) {
     const got = await fetchJson('api/surfacelook/' + encodeURIComponent(levelName), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Rift-Lord': '1' },
-      body: JSON.stringify({ materials: ask, scratch: !!scratch }),
+      body: JSON.stringify({ materials: ask, meshes: [...new Set(meshes)], scratch: !!scratch,
+        noPaint: !wantPaint }),
     })
-    for (const p of ask) described.set(p, (got.materials || {})[p] || null)
+    for (const p of ask) {
+      described.set(p, (got.materials || {})[p] || null)
+      const c = (got.channels || {})[p]
+      channelMap.set(p, c === undefined ? null : c)
+    }
+    for (const n of meshes) meshColours.set(n, (got.meshPaint || {})[n] || null)
     if (wantPaint) {
       paint = got.paint || {}
       paintLevel = levelName
@@ -317,6 +331,30 @@ export async function attach (root, levelName, scratch, fetchJson, pieceOf) {
 /** The paint a level piece shipped with ([r, g, b, a] 0..1), or null. */
 export function shipped (id) {
   return paint[String(id)] || null
+}
+
+/** The mean of a mesh's own vertex colours ([r, g, b, a] 0..1), or null. */
+export function meshOwn (name) {
+  return meshColours.get(name) || null
+}
+
+/** What materials `paths` do with each vertex paint channel: {channel: {low: [effect],
+ * high: [effect]}} over all of them; undefined while one of them is not yet asked, null
+ * when one of them is unknown. */
+export function channelsOf (paths) {
+  if (paths.some(p => !channelMap.has(p))) return undefined
+  const out = {}
+  for (const p of paths) {
+    const c = channelMap.get(p)
+    if (!c) return null
+    for (const [k, ends] of Object.entries(c)) {
+      const o = out[k] || (out[k] = { low: [], high: [] })
+      for (const side of ['low', 'high']) {
+        for (const e of ends[side]) if (!o[side].includes(e)) o[side].push(e)
+      }
+    }
+  }
+  return out
 }
 
 const materialsOf = (o) => Array.isArray(o.material) ? o.material : [o.material]

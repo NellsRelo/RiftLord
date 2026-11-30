@@ -1018,8 +1018,8 @@ def _graph_polys(level_name, plan, regenerated=False):
                 buf = navregen.buffer_for(level_name, plan, log=lambda *_a: None)
                 whose = 'the walkable graph rebuilt from the final geometry'
             except (Exception, SystemExit) as exc:   # noqa: BLE001
-                notes.append('the walkable graph could not be rebuilt (%s); the level\'s '
-                             'own is drawn' % exc)
+                notes.append('the walkable graph could not be rebuilt (%s); the shipped one '
+                             'is drawn' % exc)
     buf = buf or navsurf.buffer(level_name)
     if not buf:
         return [], [], [], notes + ['%s has no walkable graph' % level_name]

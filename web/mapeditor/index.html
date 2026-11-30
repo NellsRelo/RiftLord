@@ -223,6 +223,15 @@
   button.litreset { float: right; width: auto; margin: 0; padding: 0 4px; background: none;
                     border: none; color: var(--accent); font-size: 10.5px; line-height: 13px; }
   button.litreset:hover { background: none; color: var(--hot); }
+  /* a Vertex Paint channel (main.js vertexPaintSection): a slider and its number, the
+     slider's ends named by what the channel gives there */
+  .vpaint .vprow { display: grid; grid-template-columns: minmax(0, 1fr) 56px; gap: 6px;
+                   align-items: center; }
+  .vpaint .vprow input { width: 100%; min-width: 0; margin: 0; box-sizing: border-box; }
+  .vpaint .vpends { display: flex; justify-content: space-between; gap: 8px;
+                    font-size: 10.5px; color: var(--dim); margin: 2px 62px 0 0; }
+  .vpaint .vpends > span { min-width: 0; overflow-wrap: anywhere; }
+  .vpaint .vpends > span + span { text-align: right; }
   label.litbool > span { flex: 1; }
   .litvec { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; }
   .litvec input { min-width: 0; padding: 3px 3px; }

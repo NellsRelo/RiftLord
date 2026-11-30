@@ -5,8 +5,8 @@ for it, and the vertex paint of each placement that carries some.
 Read from the masters' base-pass pixel shaders (Master_Structure sh061, Master_Prop sh086,
 Master_Terrain_Rock sh003, Master_SnowTrees sh002, Master_Snow_Mountains sh000,
 M_Ice_Formations sh005; FLocalVF, the same blend in every vertex factory). N is the world
-normal, n the geometric normal's z, (R, G, B, A) the vertex colour (white when a mesh has
-none and the placement paints none), g the material's MRA green:
+normal, n the geometric normal's z, (R, G, B, A) the vertex colour (the placement's paint,
+else the mesh's own vertex colours, else white), g the material's MRA green:
 
 * up, kind 'steep': |N.z| * min(3 * max(n, 0), 1);
   kind 'blend': |N.z| * saturate(n ^ Blend * Contrast), 0 when n <= 0.
@@ -72,10 +72,137 @@ FAMILIES = {
 #: Size, in pixels, the textures are measured at.
 MEASURE_SIZE = 256
 
+#: What each master does with a placement's vertex paint, by channel: [(effect, end)],
+#: `end` 1 when the channel at 1 gives the effect in full, 0 when at 0. '{X}' is the
+#: texture of the material's texture parameter X. Read from the base-pass pixel shaders
+#: (the COLOR0 interpolant's read mask, then the blend it feeds); vertex shaders only pass
+#: the colour on (Master_Foliage's shadow pass too, for the same leaf mask). Census of all
+#: 385 shipped masters, 2026-11-25: these 12 are the ones on level placements that read it;
+#: UNDECODED the others that read some; every other master reads none.
+PAINT = {
+    'Master_Structure': {'r': [('Snow and sand on top', 1)], 'g': [('Ice', 0)],
+                         'b': [('Snow and sand all over', 0)],
+                         #: lit-by-lightmap permutations only: the moss normal's blend
+                         'a': [('Moss relief', 1)]},
+    'Master_Prop': {'r': [('Snow and sand on top', 1)], 'g': [('Ice', 0)],
+                    'b': [('Snow all over', 0), ('Sand all over', 1)]},
+    'Master_Terrain_Rock': {'r': [('Snow and sand on top', 1)], 'g': [('Ice', 0)],
+                            'b': [('Snow and sand all over', 0)], 'a': [('Moss', 1)]},
+    'M_Ice_Formations': {'r': [('Snow on top', 1)], 'b': [('Snow all over', 0)]},
+    'Master_Snow_Mountains': {'r': [('Snow on top', 1)]},
+    #: BC_1, then toward BC_2 by R, BC_3 by G, BC_4 by B, back to BC_1 by A (MRH, NM alike)
+    'Master_Enviro_MeshPaint_Shell': {'r': [('{BC_1}', 0), ('{BC_2}', 1)], 'g': [('{BC_3}', 1)],
+                                      'b': [('{BC_4}', 1)], 'a': [('{BC_1}', 1)]},
+    'Master_Enviro_MeshPaint_Terrain': {'r': [('{BC_1}', 0), ('{BC_2}', 1)],
+                                        'g': [('{BC_3}', 1)], 'b': [('{BC_4}', 1)],
+                                        'a': [('{BC_1}', 1)]},
+    #: EM_1 at EM_1_Strength by B (else EM_1 ^ 10 * EM_3_Brightness), then toward EM_2 by
+    #: G, then toward the EM_3 glow by R; B also blends the two normal samples
+    'Master_Lava': {'r': [('EM_3 glow', 1)], 'g': [('EM_2 glow', 1)],
+                    'b': [('EM_3 glow', 0), ('EM_1 glow', 1)]},
+    #: foam added to the water: BC_Far * WhiteCapWave1 by R, toward BC_Near by G, toward
+    #: BC_Blue by B
+    'Master_Water_Waterfall': {'r': [('BC_Far foam', 1)],
+                               'g': [('BC_Far foam', 0), ('BC_Near foam', 1)],
+                               'b': [('BC_Blue', 1)]},
+    #: the dithered opacity mask: at 0 no leaf draws
+    'Master_Foliage': {'a': [('Leaves', 1)]},
+    'M_organic_master': {'r': [('{Red detail color texture}', 0), ('{Global Color Texture}', 1)],
+                         'g': [('{Green detail color texture}', 0)],
+                         'b': [('{Blue detail color texture}', 0)]},
+    'M_island_mesh_master': {'b': [('{Blue detail color texture}', 0)]},
+}
+#: Masters that read vertex colour for uses not worked out (none on a level placement):
+#: the channels each reads. UI, particle, character and grass masters.
+UNDECODED = {
+    'BG_Additive': 'rgba',
+    'Foliage_MasterMaterial': 'a',
+    'MAT_Bonus_Skull': 'rgba',
+    'MAT_FX_CountdownRing_Gradient': 'rgba',
+    'MAT_FX_CountdownRing_Particles': 'rgba',
+    'MAT_FX_ParchmentInitial': 'rgba',
+    'MAT_FX_ParchmentSmoke': 'rgba',
+    'MAT_FX_Parchment_Sparks': 'rgba',
+    'MAT_FX_SkellyTest': 'rgb',
+    'MAT_FX_SwirlTail': 'a',
+    'MAT_UI_BonusSkulls_Glow': 'rgba',
+    'MAT_UI_BonusSkulls_Overlay': 'rgba',
+    'MAT_UI_SpellbookDetailsBG': 'rgba',
+    'MTL_BF_Foliage_MASTER': 'b',
+    'M_BeechForestLOD3': 'a',
+    'M_Butterfly': 'rgb',
+    'M_DistortionSwipes': 'r',
+    'M_FireSkinShaderOpaque': 'b',
+    'M_FireflyGlow': 'rgba',
+    'M_Gatling_Flare': 'rgb',
+    'M_LightningFast': 'rg',
+    'M_MagicBolt_FXMat': 'rgb',
+    'M_Master_FX_Blend': 'rgba',
+    'M_Shine': 'r',
+    'M_SolidOpaqueUnlit': 'rgb',
+    'M_Sparrow_Primary_Flare': 'rgb',
+    'M_SplineFX': 'a',
+    'M_SplineFX_Panner': 'a',
+    'M_TrapSummonMacroUVLight': 'rgba',
+    'M_VorwickEnergySkin': 'b',
+    'MasterFX_MeshSwipes': 'r',
+    'MasterXprojectile': 'rgb',
+    'Master_Character': 'r',
+    'Master_Enviro_MeshPaint_EnviroGeo': 'a',
+    'Mfx_FireWall': 'r',
+    'MinimapBlip_MAT': 'rgba',
+    'NewMaterial': 'rgba',
+    'PomMaterial': 'rgb',
+    'Proto_Master_Vapor_Frost': 'rgba',
+    'SpellbookGlow': 'rgba',
+    'StadiaMediaPlayer_Video_Material': 'rgba',
+    'Test': 'rgba',
+    'TornadoTEST': 'a',
+    'UI_Arrow_Neutral': 'rgba',
+    'UI_Background_On': 'rgba',
+    'UI_Book_Hover': 'rgba',
+    'UI_Book_Neutral': 'rgba',
+    'UI_Cloud1': 'rgba',
+    'UI_Cloud2': 'rgba',
+    'UI_Cloud3': 'rgba',
+    'UI_Flag': 'rgba',
+    'UI_Heroes_Hovered': 'rgba',
+    'UI_Heroes_Neutral': 'rgba',
+    'UI_MAT_ProgressBar': 'rgba',
+    'UI_Parchment_Neutral': 'rgba',
+    'UI_Parchment_On': 'rgba',
+    'UI_Parchment_Wavy': 'rgba',
+    'UI_Shield': 'rgba',
+    'UI_Skull': 'rgba',
+    'UI_Traps_Hover': 'rgba',
+    'UI_Traps_Neutral': 'rgba',
+    'UI_Trinket_Hovered': 'rgba',
+    'UI_Trinket_Neutral': 'rgba',
+    'UI_Upgrade_BG_Active': 'rgba',
+    'UI_Weapons_Hover': 'rgba',
+    'UI_Weapons_Neutral': 'rgba',
+    'WindBelt': 'r',
+    'bese_material': 'rgb',
+    'test': 'rgba',
+    'Master_CharacterFXShell': 'rgba',
+    'Master_Character_Cloaked': 'rgba',
+    'Master_Character_Optimized': 'rgba',
+    'M_ZW_grass_master': 'rgba',
+    'Wisp': 'rgba',
+}
+
 
 def _chain(path):
     """(family name, {scalar}, {vector}, {texture: path}) along a material's parents, the
     nearest value winning, or None when the chain ends at no master in FAMILIES."""
+    got = _walk(path)
+    return got if got and got[0] in FAMILIES else None
+
+
+@functools.lru_cache(maxsize=2048)
+def _walk(path):
+    """(master name, {scalar}, {vector}, {texture: path}) along a material's parents, the
+    nearest value winning, or None when the chain does not read."""
     from riftlord.formats.omd3 import omd3matlook
     scalars, vectors, textures = {}, {}, {}
     cur = path
@@ -83,7 +210,7 @@ def _chain(path):
         if not cur:
             return None
         try:
-            names, pkg, props = omd3matlook._export_props(cur)
+            names, pkg, props = omd3matlook._export_props(cur, numbered=True)
         except Exception:                            # noqa: BLE001
             return None
         for v in props.get('ScalarParameterValues') or []:
@@ -100,8 +227,6 @@ def _chain(path):
                 textures[n] = omd3matlook._parent_path(pkg, names, v.get('ParameterValue'))
         if 'CachedExpressionData' in props:
             leaf = cur.rsplit('/', 1)[-1]
-            if leaf not in FAMILIES:
-                return None
             for n, v in omd3matlook._defaults(props).items():
                 (vectors if isinstance(v, list) else scalars).setdefault(n, v)
             params = (props['CachedExpressionData'].get('Parameters') or {})
@@ -253,10 +378,64 @@ def materials(names):
     return out
 
 
+@functools.lru_cache(maxsize=2048)
+def channels(material):
+    """What a material does with each vertex paint channel: {'r'|'g'|'b'|'a': {'low':
+    [effect], 'high': [effect]}} for the channels it reads (PAINT; an UNDECODED master's
+    channels with no effects), {} when it reads none, None when its master is unknown."""
+    path = _path(material)
+    got = _walk(path) if path else None
+    if not got:
+        return None
+    master, _sc, _vec, tex = got
+    if master in UNDECODED:
+        return {k: {'low': [], 'high': []} for k in UNDECODED[master]}
+    out = {}
+    for k, effects in PAINT.get(master, {}).items():
+        ends = {'low': [], 'high': []}
+        for text, end in effects:
+            if text.startswith('{'):
+                param = text[1:-1]
+                ref = tex.get(param)
+                text = ref.rsplit('/', 1)[-1].split('.')[0] if ref else param
+            side = ends['high' if end else 'low']
+            if text not in side:
+                side.append(text)
+        out[k] = ends
+    return out
+
+
+def paint_channels(names):
+    """{material: channels(material)} of `names`, None for an unknown master."""
+    out = {}
+    for n in names or []:
+        try:
+            out[str(n)] = channels(str(n))
+        except Exception:                            # noqa: BLE001
+            out[str(n)] = None
+    return out
+
+
+def mesh_paint(names):
+    """{mesh: [r, g, b, a]} mean of the meshes' own vertex colours, for those carrying
+    some (an added mesh draws with them)."""
+    from riftlord.build.world import vertexpaint
+    out = {}
+    for n in names or []:
+        try:
+            mean = vertexpaint.mesh_mean(str(n))
+        except Exception:                            # noqa: BLE001
+            mean = None
+        if mean:
+            out[str(n)] = mean
+    return out
+
+
 @functools.lru_cache(maxsize=8)
 def paint(level_name):
-    """{piece id: [r, g, b, a] 0..1}: the mean vertex paint of each level placement that
-    paints its mesh (StaticMeshComponent OverrideVertexColors, LOD 0)."""
+    """{piece id: [r, g, b, a] 0..1}: the mean vertex colour of each level placement that
+    has some: its own paint (StaticMeshComponent OverrideVertexColors, LOD 0), else its
+    mesh's own colours."""
     from riftlord.formats.omd3 import omd3level
     from riftlord.mapeditor import leveldata
     from riftlord.terrainkit import sources
@@ -299,4 +478,10 @@ def paint(level_name):
             col = None
         if col is not None and len(col):
             out[str(p['id'])] = [round(float(c) / 255.0, 4) for c in col.mean(axis=0)]
+    from riftlord.build.world import vertexpaint
+    for p in level['pieces']:
+        if p.get('mesh') and not p.get('foliage') and str(p['id']) not in out:
+            mean = vertexpaint.mesh_mean(p['mesh'])
+            if mean:
+                out[str(p['id'])] = mean
     return out

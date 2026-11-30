@@ -102,8 +102,11 @@ RAMP_AXIS_LEAN = 0.5
 #: False is the cover before 2026-10-21 (whole world-grid cells, whole-piece boxes).
 COVER_LATTICE = True
 
-#: Kit classes whose name marks a sloped walkable piece.
+#: Kit classes and plain meshes whose name marks a sloped walkable piece.
 SLOPE_WORDS = ('Stairs', 'Ramp')
+#: Plain meshes whose name starts with this are walked on as floor (Floor_2x2,
+#: Floor_Squarebrick_4x4, ...), as a shipped level's regenerated graph walks them.
+FLOOR_MESH_PREFIX = 'Floor'
 #: Fab library roles walked on as floor, and as slopes. Every other Fab role is an obstacle.
 #: A terrain kit ramp (geometry.terrain.kind 'ramp', role floor) is walked as a slope.
 FAB_FLOOR_ROLES = ('floor',)
@@ -394,8 +397,8 @@ def _fab_entry(item):
 
 
 def _piece_local(item, cat):
-    """((lo, hi) of an added kit or Fab piece's meshes in the piece's own frame, rotation
-    3x3, translation), or None."""
+    """((lo, hi) of an added kit, Fab or plain mesh piece's meshes in the piece's own
+    frame, rotation 3x3, translation), or None."""
     if item.get('kind') == 'fab':
         entry = _fab_entry(item)
         if not entry:
@@ -404,7 +407,8 @@ def _piece_local(item, cat):
         return (list(entry['bounds']['min']), list(entry['bounds']['max'])), rot, t
     from riftlord.formats.omd3 import omd3level
     from riftlord.mapeditor import leveldata
-    parts = leveldata.kit_parts(item['name']).get('parts') or []
+    parts = ([{'mesh': item['name']}] if item.get('kind') == 'mesh'
+             else leveldata.kit_parts(item['name']).get('parts') or [])
     rot, t = _piece_matrix(item)
     pts = []
     for part in parts:
@@ -511,6 +515,14 @@ def _inscribed(item, cat, box):
 
 
 def _walkable(row):
+    if row and row.get('kind') == 'mesh':
+        #: a plain mesh walks like the same mesh on a shipped level: stairs and ramps as
+        #: slopes, floor tiles as floor; every other mesh is left out, as before
+        if any(w in row['name'] for w in SLOPE_WORDS):
+            return 'slope'
+        if row['name'].startswith(FLOOR_MESH_PREFIX):
+            return 'floor'
+        return None
     if row and row.get('kind') == 'fab':
         role = row.get('role')
         return 'floor' if role in FAB_FLOOR_ROLES else 'slope' if role in FAB_SLOPE_ROLES else None
@@ -543,6 +555,43 @@ def walk_box(item, box):
 
 #: _walk_parts of an added kit piece over its own translation, by its piece and turn
 _WALK_PARTS = {}
+
+
+#: _mesh_ramp of a plain stair or ramp mesh over its own translation, by mesh and turn
+_MESH_RAMPS = {}
+
+
+def _mesh_ramp(item):
+    """(lo, hi, yaw, falling) of a plain stair or ramp mesh read off its upward faces, as
+    _walk_parts reads a kit piece's stair parts, or None. A flight between two others has
+    no flat floor at either end to infer its rise from (navsurffloors._orient_slopes), so
+    the mesh says which way it climbs."""
+    import numpy as np
+    from riftlord.build.navigation import navregen
+    m = item.get('matrix')
+    if not m or item.get('kind') != 'mesh':
+        return None
+    key = json.dumps([item.get('name')] + [round(v, 6) for v in m[:12]])
+    if key not in _MESH_RAMPS:
+        M = np.asarray(list(m[:12]) + [0.0, 0.0, 0.0, 1.0], np.float64).reshape(4, 4)
+        f = navregen._up_faces(item['name'], M)
+        got = None
+        if len(f):
+            c = f.mean(axis=1)
+            w = np.abs(np.cross(f[:, 1] - f[:, 0], f[:, 2] - f[:, 0])[:, 2]) / 2.0
+            A = np.c_[np.ones(len(c)), c[:, 0], c[:, 1]] * np.sqrt(w)[:, None]
+            g = np.linalg.lstsq(A, c[:, 2] * np.sqrt(w), rcond=None)[0][1:]
+            axis = 0 if abs(g[0]) >= abs(g[1]) else 1
+            if abs(g[axis]) > 1e-6 and abs(g[1 - axis]) <= RAMP_AXIS_LEAN * abs(g[axis]):
+                lo, hi = f.min(axis=(0, 1)), f.max(axis=(0, 1))
+                got = (lo.tolist(), hi.tolist(), 90.0 if axis == 0 else 0.0, bool(g[axis] < 0))
+        _MESH_RAMPS[key] = got
+    got = _MESH_RAMPS[key]
+    if got is None:
+        return None
+    t = m[12:15]
+    lo, hi, yaw, falling = got
+    return [lo[k] + t[k] for k in range(3)], [hi[k] + t[k] for k in range(3)], yaw, falling
 
 
 def _walk_parts(item):
@@ -622,7 +671,9 @@ def _boxes(plan, obstacles=True):
             row = _fab_row(_fab_entry(item))
         else:
             row = rows.get(item.get('name'))
-        if not row or row.get('kind') not in ('kit', 'fab'):
+        if not row or row.get('kind') not in ('kit', 'fab', 'mesh'):
+            continue
+        if row.get('kind') == 'mesh' and not _walkable(row):
             continue
         box = _piece_box(item, cat)
         if box is None:
@@ -660,6 +711,8 @@ def _boxes(plan, obstacles=True):
                                [flat[1][0], flat[1][1], box[1][2]], False, yaw))
             floors.extend((lo, hi, True, ramp_yaw, falling)
                           for lo, hi, ramp_yaw, falling in ramps)
+        elif kind == 'slope' and (ramp := _mesh_ramp(item)):
+            floors.append(ramp[:2] + (True,) + ramp[2:])
         elif kind:
             floors.append((list(box[0]), list(box[1]), kind == 'slope', yaw))
         elif not obstacles:

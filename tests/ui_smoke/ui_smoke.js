@@ -16,7 +16,7 @@ const ts = require('./testservers')
 
 //: Seconds each case may take: the Map Editor loads a whole level.
 const CASE_TIMEOUT = { onslaught: 240, mapeditor: 600, reference: 2400, preview: 600,
-  rotation: 600, flip: 600, gridsize: 600, effects: 600, events: 600, saveas: 600,
+  rotation: 600, flip: 600, turncopy: 600, gridsize: 600, effects: 600, events: 600, saveas: 600,
   controllers: 600, compounds: 600, compoundbrowser: 600, compoundparams: 600, decor: 600, titlebar: 180, campaign: 300, maptoggles: 600, minimapdoors: 600,
   cutaway: 600, addlook: 600, pickups: 600, crystal: 600, crystalhealth: 1200, gamemode: 600, crystallevel: 900, supportedmods: 600, modunits: 240, scramble: 300, scrambletiers: 300, unlocks: 300, header: 1200,
   fab: 300, setup: 300, appshell: 240, mapeditorui: 900, spawnerfacing: 600, multirift: 600, openwarn: 900,
@@ -1092,6 +1092,47 @@ async function flip (p, urls, mission, log) {
   await p.keyboard.press('m')
   const back = await p.evaluate((i) => window.__rl_addedTurn(i), n)
   check(back.det > 0, `M key flips back (determinant ${back.det})`, log)
+}
+
+/** Turn Copy (main.js turnCopyPicked): the picked piece copied 180 degrees about a typed
+ * point lands at the point mirrored through it, turned 180, and the original stays; the
+ * copy survives a save. */
+async function turnCopy (p, urls, mission, log) {
+  await openMission(p, urls, mission, log)
+  const n = await placeKit(p, log)
+  const has = await p.evaluate(() => !!document.querySelector('#turncopy') &&
+    !!document.querySelector('#turncopyangle') && !!document.querySelector('#turncopypivot'))
+  check(has, 'the picked piece shows Turn Copy with Angle and Around', log)
+  const pivot = [1500, -300]
+  await p.evaluate((at) => {
+    const set = (id, v) => {
+      const e = document.querySelector('#' + id)
+      e.value = String(v)
+      e.dispatchEvent(new Event('change'))
+    }
+    set('turncopyangle', 180)
+    set('turncopypivot', 'point')
+    set('turncopyx', at[0])
+    set('turncopyy', at[1])
+    document.querySelector('#turncopy').click()
+  }, pivot)
+  await p.waitForFunction((i) => window.__rl_pickedNow().length === 1 &&
+    window.__rl_pickedNow()[0].added !== undefined, { timeout: 20000 }, n).catch(() => {})
+  const got = await p.evaluate(async (i) => {
+    await window.__rl_savePlan()
+    const plan = await (await fetch('api/plan/' + encodeURIComponent(window.__rl_levelName()))).json()
+    return { count: plan.added.length, a: plan.added[i].matrix, b: plan.added[plan.added.length - 1].matrix,
+             name: plan.added[plan.added.length - 1].name }
+  }, n)
+  check(got.count === n + 2, `one copy added (${got.count} pieces after, ${n + 1} before)`, log)
+  const want = [2 * pivot[0] - got.a[12], 2 * pivot[1] - got.a[13], got.a[14]]
+  const at = [got.b[12], got.b[13], got.b[14]]
+  check(at.every((v, k) => Math.abs(v - want[k]) < 0.5) && got.name === KIT_PIECE,
+    `the copy is the original mirrored through (${pivot}): at ${at.map(v => v.toFixed(1))}, ` +
+    `want ${want.map(v => v.toFixed(1))}`, log)
+  check(Math.abs(got.b[0] + got.a[0]) < 1e-3 && Math.abs(got.b[1] + got.a[1]) < 1e-3,
+    `turned 180: x axis (${got.a[0].toFixed(3)}, ${got.a[1].toFixed(3)}) -> ` +
+    `(${got.b[0].toFixed(3)}, ${got.b[1].toFixed(3)})`, log)
 }
 
 /** The Collides switch on the level's own pieces (riftlord/mapeditor/piececollision.py):
@@ -5683,6 +5724,8 @@ const SURFACE_LEVEL = 'Scenario_Ice_02'
 //: The Lava Pits: an unpainted Big_Stone_03_A, and a foliage piece
 const PAINT_ROCK = 1835
 const PAINT_FOLIAGE = 2318
+//: The Lava Pits' Orc_Decor3C: its mesh carries its own colours, red
+const PAINT_DECOR = 2111
 
 /** Mean brightness (0..255) of a page screenshot, measured in the page. */
 async function shotBrightness (p) {
@@ -5748,26 +5791,48 @@ async function surfacesCase (p, urls, mission, log) {
   check(v.snow === 1 && v.failed === 0, `snow added to ${MOON_LEVEL} reaches the view (${v.weathered} weathered)`, log)
   check(added - plain > 1, `the added snow is drawn: brightness ${plain.toFixed(1)} before, ${added.toFixed(1)} after`, log)
 
-  //: Vertex Paint on a rock: B 0 is in the plan and drawn; Reset takes it out
+  //: Vertex Paint on a rock: its channels named by what they give; B 0 alone is in the plan
+  //: and drawn; Reset takes it out
   await p.evaluate((id) => window.__rl_pickPiece(id), PAINT_ROCK)
-  await sleep(500)
+  await sleep(2500)
   const fields = await p.evaluate(() => [...document.querySelectorAll('[data-vpaint]')].map(e => e.value))
   check(fields.join() === '1,1,1,1', `the rock shows Vertex Paint R G B A (${fields.join(', ')})`, log)
+  const ends = await p.evaluate(() => [...document.querySelectorAll('[data-vpaint-channel]')].map(e =>
+    [e.querySelector('[data-vpaint-low]'), e.querySelector('[data-vpaint-high]')]
+      .map(x => x ? x.textContent : '?').join(' | ')))
+  check(ends.join(' / ') === ' | Snow and sand on top / Ice |  / Snow and sand all over |  /  | Moss',
+    `its channels are named by what they give (${ends.join(' / ')})`, log)
   await setField(p, '[data-vpaint="2"]', '0')
   await sleep(500)
   const inPlan = await p.evaluate(() => window.__rl_planBits().vertexPaint)
-  check(JSON.stringify((inPlan || {})[PAINT_ROCK]) === '[1,1,0,1]', `B 0 is in the plan (${JSON.stringify(inPlan)})`, log)
+  check(JSON.stringify((inPlan || {})[PAINT_ROCK]) === '[null,null,0,null]',
+    `B 0 alone is in the plan (${JSON.stringify(inPlan)})`, log)
   const drawn = await p.evaluate((id) => window.__rl_piecePaint(id), PAINT_ROCK)
   check(JSON.stringify(drawn) === '[1,1,0,1]', `the view draws its paint (${JSON.stringify(drawn)})`, log)
   await p.evaluate(async () => { await window.__rl_savePlan() })
   const saved = await p.evaluate(async () =>
     (await (await fetch('api/plan/' + encodeURIComponent(window.__rl_levelName()))).json()).look)
-  check(JSON.stringify(((saved || {}).vertexPaint || {})[PAINT_ROCK]) === '[1,1,0,1]',
+  check(JSON.stringify(((saved || {}).vertexPaint || {})[PAINT_ROCK]) === '[null,null,0,null]',
     `the saved plan keeps it (${JSON.stringify((saved || {}).vertexPaint)})`, log)
   await clickIn(p, '[data-vpaint-reset="2"]')
   await sleep(500)
   const back = await p.evaluate(() => window.__rl_planBits().vertexPaint)
   check(back === null, `Reset takes it out (${JSON.stringify(back)})`, log)
+  //: a prop whose mesh carries its own red: R G B only, B between snow and sand
+  await p.evaluate((id) => window.__rl_pickPiece(id), PAINT_DECOR)
+  await sleep(2500)
+  const prop = await p.evaluate(() => [...document.querySelectorAll('[data-vpaint-channel]')].map(e =>
+    e.dataset.vpaintChannel + '=' + e.querySelector('[data-vpaint]').value + ' ' +
+    [...e.querySelectorAll('.vpends span')].map(x => x.textContent).join(' | ')))
+  check(prop.join(' / ') === '0=1  | Snow and sand on top / 1=0 Ice |  / 2=0 Snow all over | Sand all over',
+    `a prop shows its mesh's own colours and no A (${prop.join(' / ')})`, log)
+  if (process.env.RL_SHOTS) {
+    const box = await p.evaluate(() => {
+      const r = document.querySelector('[data-vpaint-channel]').parentElement.getBoundingClientRect()
+      return { x: r.x, y: r.y, width: r.width, height: r.height }
+    })
+    await p.screenshot({ path: `${process.env.RL_SHOTS}/surfaces-vertexpaint.png`, clip: box })
+  }
   await p.evaluate((id) => window.__rl_pickPiece(id), PAINT_FOLIAGE)
   await sleep(500)
   check(await p.evaluate(() => !document.querySelector('[data-vpaint]')), 'a foliage piece shows no Vertex Paint', log)
@@ -5948,7 +6013,7 @@ async function coverSeams (p, urls, mission, log) {
   check(!html.includes(`data-seam-pick="${skip.id}"`), 'the skipped proposal is not listed', log)
 }
 
-const CASES = { onslaught, mapeditor, reference, preview, rotation, flip, gridsize, effects, events,
+const CASES = { onslaught, mapeditor, reference, preview, rotation, flip, turncopy: turnCopy, gridsize, effects, events,
   saveas, controllers, compounds: compoundKits, compoundbrowser: compoundBrowser, compoundparams: compoundParams, decor: decorTools, titlebar, campaign, maptoggles,
   minimapdoors, cutaway, addlook, pickups, crystal, crystalhealth, gamemode, crystallevel, supportedmods, modunits, scramble, scrambletiers, unlocks, header, fab: fabKits, setup, appshell: appShell,
   mapeditorui: mapeditorUi, spawnerfacing: spawnerFacing, multirift: multiRift, openwarn: openWarn, onslaughtfloors: onslaughtFloors,

@@ -2,6 +2,16 @@ import struct, os, sys, io, threading, zlib
 
 MAGIC = 0x5A6F12E1
 
+#: The compression methods this reader decodes itself.
+DECODED = ('None', 'Zlib', 'LZ4')
+#: Methods read through the user's Unreal Engine 4.27 UnrealPak (riftlord.core.unrealpak).
+VIA_UNREALPAK = ('Oodle',)
+
+
+class UnsupportedCompression(RuntimeError):
+    """A pak entry compressed with a method Rift Lord cannot read. The message names the
+    pak."""
+
 try:
     import lz4.block as _lz4_wheel
 except ImportError:
@@ -97,6 +107,37 @@ class Pak:
             self.methods.append(nm)
         self.files={}
         self._parse_index()
+
+    def unreadable(self):
+        """Why this pak's files cannot be read, or None. A v8+ footer names the methods
+        its entries use; Oodle is readable while UnrealPak is."""
+        if self.version < 8:
+            return None
+        for m in self.methods:
+            if not m or m in DECODED:
+                continue
+            if m in VIA_UNREALPAK:
+                from riftlord.core import unrealpak
+                if unrealpak.available():
+                    continue
+                return ('compressed with %s, which needs Unreal Engine 4.27\'s UnrealPak'
+                        % m)
+            return 'compressed with %s, which Rift Lord cannot read' % m
+        return None
+
+    def _unsupported(self, name, method):
+        return UnsupportedCompression('%s: %s is compressed with %s, which Rift Lord cannot '
+                                      'read' % (os.path.basename(self.path), name, method))
+
+    def _via_unrealpak(self, name, method):
+        """`name`'s bytes from UnrealPak's extraction of this pak."""
+        from riftlord.core import unrealpak
+        if not unrealpak.available():
+            raise UnsupportedCompression(
+                '%s: %s is compressed with %s, which needs Unreal Engine 4.27\'s UnrealPak'
+                % (os.path.basename(self.path), name, method))
+        rel = name[len(self.mount):].lstrip('/') if name.startswith(self.mount) else name
+        return unrealpak.extracted(self.path, rel)
 
     def _parse_index(self):
         self.f.seek(self.index_off); idx=self.f.read(self.index_size)
@@ -229,26 +270,28 @@ class Pak:
     def _read_file(self, name):
         got = self.files[name]
         if isinstance(got, dict):
-            return self._read_legacy(got)
+            return self._read_legacy(name, got)
         e = self.entry(got)
         if e['method'] == 0:
             self.f.seek(e['offset'] + e['header'])
             return self.f.read(e['usize'])
         method = self.methods[e['method']] if e['method'] < len(self.methods) else '?'
+        if method in VIA_UNREALPAK:
+            return self._via_unrealpak(name, method)
+        if method not in DECODED:
+            raise self._unsupported(name, method)
         out, have = [], 0
         for start, end in e['blocks']:
             self.f.seek(start)
             chunk = self.f.read(end - start)
             if method == 'Zlib':
                 out.append(zlib.decompress(chunk))
-            elif method == 'LZ4':
-                out.append(_lz4(chunk, min(e['block_size'] or 65536, e['usize'] - have)))
             else:
-                raise RuntimeError('compression method %r' % method)
+                out.append(_lz4(chunk, min(e['block_size'] or 65536, e['usize'] - have)))
             have += len(out[-1])
         return b''.join(out)[:e['usize']]
 
-    def _read_legacy(self, e):
+    def _read_legacy(self, file_name, e):
         """Read one file out of a pre-v10 pak."""
         self.f.seek(e['offset'])
         head = R(self.f.read(64 + 16 * (len(e['blocks']) or 1) + 4096))
@@ -260,6 +303,10 @@ class Pak:
         name = self.LEGACY_METHODS.get(e['method'], '?') if self.version < 8 \
             else (self.methods[e['method']] if e['method'] < len(self.methods)
                   else '?')
+        if name in VIA_UNREALPAK:
+            return self._via_unrealpak(file_name, name)
+        if name not in DECODED:
+            raise self._unsupported(file_name, name)
         # From v5 a block's offsets are relative to the entry; before that they
         # are absolute positions in the file.
         base = e['offset'] if self.version >= 5 else 0
@@ -269,10 +316,8 @@ class Pak:
             chunk = self.f.read(end - start)
             if name == 'Zlib':
                 out.append(zlib.decompress(chunk))
-            elif name == 'LZ4':
-                out.append(_lz4(chunk, min(e['block_size'] or 65536, e['usize'] - have)))
             else:
-                raise RuntimeError('compression method %r' % name)
+                out.append(_lz4(chunk, min(e['block_size'] or 65536, e['usize'] - have)))
             have += len(out[-1])
         return b''.join(out)[:e['usize']]
 

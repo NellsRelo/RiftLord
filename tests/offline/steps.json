@@ -50,6 +50,7 @@
  ["heavy-job queue", ["tests/offline/test_heavyslot.py"]],
  ["mip sizes", ["tests/offline/test_mipsizes.py"]],
  ["unrealpak", ["tests/offline/test_unrealpak.py"]],
+ ["oodle paks", ["tests/offline/test_oodlepak.py"]],
  ["mirrored pieces", ["tests/offline/test_mirrored_pieces.py"]],
  ["compounds", ["tests/offline/test_compounds.py"]],
  ["textured previews", ["tests/offline/test_textured_previews.py"]],
@@ -88,5 +89,7 @@
  ["exclusion volumes", ["tests/offline/test_exclusion_volumes.py"]],
  ["surface weathering", ["tests/offline/test_surfaces.py"]],
  ["minimap: a Collides switch alone", ["tests/offline/test_minimap_collides.py"]],
- ["vertex paint and weathering preview", ["tests/offline/test_vertexpaint.py"]]
+ ["vertex paint and weathering preview", ["tests/offline/test_vertexpaint.py"]],
+ ["plain stair and floor meshes walk on a scratch level", ["tests/offline/test_scratch_meshes.py"]],
+ ["an idle added spawner in an appended wave", ["tests/offline/test_idle_spawner_appended.py"]]
 ]

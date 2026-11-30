@@ -1,9 +1,10 @@
 """Offline checks on vertex paint (riftlord/build/world/vertexpaint.py) and the viewport's
 weathering descriptions (riftlord/mapeditor/surfacelook.py): a level placement painted by
 the plan carries one colour on every LOD of its mesh, its lightmap Guid kept; a placement
-that shipped painted is repainted; foliage and removed pieces are left alone; the plan
-keeps the paint when saved; the rock, wall and prop masters are described as their
-shaders blend.
+that shipped painted is repainted; a channel the plan leaves unset keeps, vertex by vertex,
+the placement's own paint or its mesh's own colours; foliage and removed pieces are left
+alone; the plan keeps the paint when saved; the rock, wall and prop masters are described
+as their shaders blend, and each master's paint channels by what they give.
 
     python3 test_vertexpaint.py
 """
@@ -68,6 +69,35 @@ check('a placement that shipped painted is repainted, same size',
       len(again) == len(shipped) and
       (sources.override_colours(again, 0, len(again)) == [26, 76, 255, 255]).all())
 
+#: Icebound Mine's WallBrokenA_SM 2873 (_Castle), hand painted: 1,117 colours over its vertices
+WALL = 2873
+wall = next(p for p in leveldata.level(ICE)['pieces'] if p['id'] == WALL)
+wtail = tail_of(leveldata.level(ICE)['subPackages']['Castle'], wall['export'])
+was_px = sources.override_colours(wtail, 0, len(wtail))
+one = vertexpaint.painted_tail(wtail, vertexpaint.lod_vertices(wall['mesh']), [None, None, 1.0, None],
+                               vertexpaint.mesh_colours(wall['mesh']))
+now_px = sources.override_colours(one, 0, len(one))
+check('an unset channel keeps the shipped paint vertex by vertex, the set one is even',
+      now_px is not None and len(now_px) == len(was_px) and (now_px[:, 2] == 255).all()
+      and (now_px[:, [0, 1, 3]] == was_px[:, [0, 1, 3]]).all()
+      and len({tuple(c) for c in was_px.tolist()}) > 1000, len({tuple(c) for c in was_px.tolist()}))
+
+#: Orc_Decor3C (The Lava Pits, _Environment) carries its own colours, red on every vertex
+DECOR = 2111
+decor = next(p for p in leveldata.level(LAVA)['pieces'] if p['id'] == DECOR)
+own = vertexpaint.mesh_colours(decor['mesh'])
+check('Orc_Decor3C carries its own colours on all four LODs',
+      own and len(own) == 4 and all(o is not None for o in own))
+dtail = tail_of(env, decor['export'])
+dnew = vertexpaint.painted_tail(dtail, vertexpaint.lod_vertices(decor['mesh']),
+                                [None, 1.0, None, None], own)
+dpx = sources.override_colours(dnew, 0, len(dnew))
+check('painting one channel keeps the mesh\'s own on the others',
+      dpx is not None and (dpx == [255, 255, 0, 255]).all(), None if dpx is None else dpx[:2])
+lava_paint = surfacelook.paint(LAVA)
+check('the viewport reads a mesh\'s own colours for a placement with no paint',
+      lava_paint.get(str(DECOR)) == [1.0, 0.0, 0.0, 1.0], lava_paint.get(str(DECOR)))
+
 plan = {'level': LAVA, 'removed': [], 'look': {'vertexPaint': {
     str(ROCK): BLUE, str(FOLIAGE): BLUE, '999999': BLUE}}}
 edits = vertexpaint.level_edits(LAVA, plan)
@@ -103,13 +133,15 @@ was = leveldata.PLANS
 leveldata.PLANS = tempfile.mkdtemp(prefix='vpaint-plans-', dir='/mnt/2tb_pro_a/tmp')
 try:
     leveldata.save_plan(LAVA, dict(leveldata.empty_plan(LAVA), look={'vertexPaint': {
-        str(ROCK): [2, 0.5, -1, 1], 'x': 'bad'}}, added=[
+        str(ROCK): [2, 0.5, -1, 1], str(DECOR): [None, 0.25, None, None],
+        str(FOLIAGE): [None, None, None, None], 'x': 'bad'}}, added=[
         {'kind': 'mesh', 'name': 'Big_Stone_03_A', 'matrix': rock['matrix'], 'vertexPaint': BLUE}]))
     saved = leveldata.load_plan(LAVA)
 finally:
     leveldata.PLANS = was
 check('a saved plan keeps the paint, clamped',
-      saved['look'].get('vertexPaint') == {str(ROCK): [1.0, 0.5, 0.0, 1.0]}
+      saved['look'].get('vertexPaint') == {str(ROCK): [1.0, 0.5, 0.0, 1.0],
+                                           str(DECOR): [None, 0.25, None, None]}
       and saved['added'][0].get('vertexPaint') == BLUE, (saved['look'], saved['added']))
 
 d = surfacelook.describe('BigStone_03A_Lava_WS_INST')
@@ -119,6 +151,26 @@ check('a lava rock weathers as rock: snow on top and all over (1 - B), sand tint
 d = surfacelook.describe('ColumnA_CastStone_INST')
 check('a wall weathers with stone colour and sand by SandBlend', d and d['stone']
       and d['sand']['up'] == 'blend', d)
+ch = surfacelook.channels('BigStone_03A_Lava_WS_INST')
+check('rock paint: R snow and sand on top at 1, G ice at 0, B all over at 0, A moss at 1',
+      ch == {'r': {'low': [], 'high': ['Snow and sand on top']}, 'g': {'low': ['Ice'], 'high': []},
+             'b': {'low': ['Snow and sand all over'], 'high': []},
+             'a': {'low': [], 'high': ['Moss']}}, ch)
+ch = surfacelook.channels('StoneFloors_MP_Patterns_01_INST')
+check('a mesh-paint floor names its four layers by their textures',
+      ch and ch['r'] == {'low': ['StoneFloors_Pattern_11_BC'], 'high': ['StoneFloors_Pattern_02_BC']}
+      and ch['g']['high'] == ['StoneFloors_Pattern_03_BC'], ch)
+ch = surfacelook.channels('Lava_01_Inst')
+check('lava paint picks its glow layers', ch and ch['b'] == {'low': ['EM_3 glow'],
+                                                             'high': ['EM_1 glow']}, ch)
+ch = surfacelook.channels('Orc_Decor3_INST')
+check('a prop splits B: snow all over at 0, sand all over at 1, and reads no A',
+      ch and ch['b'] == {'low': ['Snow all over'], 'high': ['Sand all over']} and 'a' not in ch, ch)
+ch = surfacelook.channels('/Game/Environments/LandScapes/Lava/Mountains/Mat/Snow_Mountain_01')
+check('the snow mountains read R only', ch == {'r': {'low': [], 'high': ['Snow on top']}}, ch)
+check('a master that reads no paint has no channels, an unknown one is unknown',
+      surfacelook.channels('/Game/MasterMaterials/Enviro/Terrain/Foliage/Master_SnowTrees') == {}
+      and surfacelook.channels('NoSuchMaterial') is None)
 paint = surfacelook.paint(ICE)
 check('Icebound Mine\'s paint reads for thousands of placements', len(paint) > 3000, len(paint))
 

@@ -96,6 +96,8 @@ UI_TAGS = {
     'preview': (['onslaught'], []),
     'rotation': (['riftlord'], []),
     'flip': (['riftlord'], []),
+    'turncopy': (['riftlord'], []),
+    'surfaces': (['riftlord'], []),
     'collides': (['riftlord'], []),
     'coverseams': (['riftlord'], []),
     'gridsize': (['riftlord'], []),
